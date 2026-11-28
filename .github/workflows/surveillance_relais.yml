@@ -1,0 +1,42 @@
+name: Surveillance du serveur relais
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  sante:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RELAIS_URL: ${{ secrets.RELAIS_URL }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Vérifier le relais
+        run: |
+          if [ -z "$RELAIS_URL" ]; then
+            echo "Secret RELAIS_URL pas encore créé : rien à surveiller."
+            exit 0
+          fi
+          TITRE="Serveur relais hors service"
+          OK=0
+          for i in 1 2 3; do
+            if curl -fsS --max-time 15 "${RELAIS_URL%/}/sante" | grep -q '"ok":true'; then OK=1; break; fi
+            sleep 20
+          done
+          N=$(gh issue list --state open --search "$TITRE in:title" --json number --jq '.[0].number // empty')
+          if [ "$OK" = 1 ]; then
+            echo "Relais OK"
+            if [ -n "$N" ]; then gh issue close "$N" --comment "Le relais fonctionne de nouveau ($(date -u '+%d/%m/%Y %H:%M') UTC)."; fi
+            exit 0
+          fi
+          echo "Relais injoignable"
+          if [ -z "$N" ]; then
+            gh issue create --title "$TITRE" --body "Le relais ne répond pas depuis $(date -u '+%d/%m/%Y %H:%M') UTC (3 essais). Les paiements ne passent pas. Cette alerte se fermera toute seule quand il reviendra."
+          fi
+          exit 1
