@@ -27,6 +27,9 @@ button{background:var(--ac);color:#062925;font-weight:700;border:0;cursor:pointe
 .days{display:flex;align-items:flex-end;gap:4px;height:70px}.days i{flex:1;max-width:34px;background:var(--ac);border-radius:3px 3px 0 0;min-height:2px}
 .cd{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px 10px;margin:6px 0;font:600 15px ui-monospace,monospace}.cd span{flex:1}.cd button{width:auto;margin:0;padding:6px 10px}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.ok{color:var(--ac);margin-top:8px}
 .tabs2{display:flex;gap:8px;margin:10px 0}.tabs2 button{flex:1;margin:0;padding:8px 4px;font-size:13px}.tabs2 button.on{background:var(--ac,#14b8a6);color:#04201c}
+details.dt{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:10px 12px;margin:14px 0}details.dt>summary{cursor:pointer;font-weight:700;list-style:none}details.dt>summary::before{content:"▸ ";color:var(--ac)}details.dt[open]>summary::before{content:"▾ "}
+.g3{grid-template-columns:1fr 1fr 1fr}.g3 .n{font-size:22px}
+.pt{font-size:13px}.ph,.pr{display:grid;grid-template-columns:minmax(0,2.4fr) repeat(3,minmax(0,1fr));gap:6px;align-items:center;padding:7px 4px;border-bottom:1px solid var(--bd)}.ph{color:var(--mu);font-size:11px}.ph span:not(:first-child),.pr span:not(:first-child){text-align:right}.pn{overflow-wrap:anywhere}.pn i{font-style:normal}
 </style></head><body>
 <div id="login" class="hid">
  <h1>YiriDesign Admin</h1><p class="mu">Accès réservé.</p>
@@ -93,7 +96,7 @@ function show(w){$("login").className=w=="l"?"":"hid";$("dash").className=w=="d"
 function devUI(dv){
  var ad=dv.filter(function(x){return x.is_admin}),us=dv.filter(function(x){return !x.is_admin});
  function fmt(d){return new Date(d).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}
- function line(x,box){return '<div class="err" style="border-left-color:var(--ac)">'+(box?'<label><input type="checkbox" class="dv" value="'+esc(x.id)+'" style="width:auto;margin:0 8px 0 0"> ':'')+'<b>'+esc(x.court)+'</b> · '+esc(x.plat||"?")+' v'+esc(x.ver)+(box?'</label>':'')+'<br><span class="mu">Premier signal '+fmt(x.first_seen)+' · dernier '+fmt(x.last_seen)+' · '+x.n+' événements</span>'+(box?'':'<br><button class="sec" data-un="'+esc(x.id)+'" style="margin-top:6px">Retirer</button>')+'</div>'}
+ function line(x,box){return '<div class="err" style="border-left-color:var(--ac)">'+(box?'<label><input type="checkbox" class="dv" value="'+esc(x.id)+'" style="width:auto;margin:0 8px 0 0"> ':'')+'<b>'+esc(x.court)+'</b> · '+esc(PLATN[x.plat]||x.plat||"?")+' · '+esc(verL(x.ver))+(box?'</label>':'')+'<br><span class="mu">Premier signal '+fmt(x.first_seen)+' · dernier '+fmt(x.last_seen)+' · '+x.n+' événements</span>'+(box?'':'<br><button class="sec" data-un="'+esc(x.id)+'" style="margin-top:6px">Retirer</button>')+'</div>'}
  return '<h2>Mon téléphone (administrateur)</h2><p class="mu">Ces appareils ne sont pas comptés dans les utilisateurs.</p>'+(ad.length?ad.map(function(x){return line(x,false)}).join(""):'<p class="mu">Aucun appareil marqué.</p>')+
  '<h2>Appareils comptés comme utilisateurs</h2><p class="mu">Coche les appareils qui sont à toi (téléphone, installation du site, anciennes installations), puis valide.</p>'+(us.length?us.map(function(x){return line(x,true)}).join(""):'<p class="mu">Aucun.</p>')+
  (us.length?'<button class="sec" id="dvm" style="margin-top:8px;width:100%">Marquer les cochés comme administrateur</button><button class="sec" id="dva" style="margin-top:8px;width:100%">Je suis le seul utilisateur : tout marquer</button>':'');
@@ -125,52 +128,76 @@ function controlBlock(al){
  h+='<button id="fsave">Enregistrer les interrupteurs</button><h2>Message aux utilisateurs</h2><p class="mu">Affiché en haut de l\'accueil, avec une croix pour le fermer. Écris-le dans la langue de tes utilisateurs.</p><textarea id="mtxt" rows="3" maxlength="300" style="width:100%" placeholder="Ex. Nouvelle version disponible : mets à jour l\'application.">'+esc(m.texte||"")+'</textarea><label class="chk" style="display:flex;gap:12px;align-items:center;justify-content:flex-start;margin:10px 0;text-align:left"><input type="checkbox" id="mon"'+(m.actif?' checked':'')+'> Afficher ce message</label><button id="msave">Enregistrer le message</button>';
  return h;
 }
+function verL(v){v=+v;if(!v)return "?";return v>380?Math.floor(v/100)+"."+(v-380)+".0":"ancienne (réf. "+v+")";}
+var PLATN={"apk-natif":"Application Android","apk-twa":"Android (ancienne appli)","web":"Site web / navigateur"};
+function dmy(j){var p=String(j||"").split("-");return p.length===3?p[2]+"/"+p[1]:j;}
+function nb(n){return String(Math.round(n||0)).replace(/\B(?=(\d{3})+(?!\d))/g," ");}
+function dayBars(a){if(!a||!a.length)return '<p class="mu">Rien sur cette période.</p>';var m=Math.max.apply(null,a.map(function(x){return x.n}).concat([1]));
+ return '<div class="days">'+a.map(function(x){return '<i title="'+dmy(x.jour)+' : '+x.n+'" style="height:'+(100*x.n/m)+'%"></i>'}).join("")+'</div><p class="mu">'+a.slice(-7).map(function(x){return dmy(x.jour)+' : '+x.n}).join(" · ")+'</p>';}
+function paysTable(pc,dlp){if(!pc)return '<p class="mu">Pays indisponibles : exécute le fichier pays.sql dans Supabase.</p>';if(!pc.length)return '<p class="mu">Aucun utilisateur.</p>';
+ var tot=pc.reduce(function(t,x){return t+x.n},0)||1,D={};(dlp||[]).forEach(function(x){D[x.pays]=x.n});
+ var h='<div class="pt"><div class="ph"><span>Pays</span><span>Utilisateurs</span><span>Actifs 30 j</span><span>Téléch.</span></div>';
+ pc.forEach(function(x){h+='<div class="pr"><span class="pn">'+flag(x.pays)+' '+esc(cname(x.pays))+'<br><i class="mu">'+Math.round(100*x.n/tot)+' %'+(x.nouveaux_30j?' · '+nb(x.nouveaux_30j)+' nouveau'+(x.nouveaux_30j>1?'x':'')+' (30 j)':'')+'</i></span><span><b>'+nb(x.n)+'</b></span><span>'+nb(x.actifs_30j)+'</span><span>'+(dlp?nb(D[x.pays]||0):'—')+'</span></div>'});
+ var inc=pc.filter(function(x){return x.pays==="??"}).length;
+ return h+'</div>'+(inc?'<p class="mu">« Inconnu » : le pays de ces appareils n\'est pas encore connu. Il apparaît à leur prochaine ouverture avec Internet.</p>':'');}
+function topPays(pc){if(!pc||!pc.length)return '';var k=pc.filter(function(x){return x.pays!=="??"});
+ return '<h2>Pays ('+k.length+')</h2>'+bars(pc.slice(0,5).map(function(x){return {p:flag(x.pays)+" "+cname(x.pays),n:x.n}}),"p","n")+(pc.length>5?'<p class="mu">Tous les pays : onglet 👥 Utilisateurs.</p>':'');}
+function dlBlock(dd,gh){
+ if(!dd)return '<h2>Téléchargements de l\'APK</h2><p class="mu">Pour compter les vrais téléchargements (avec le pays) : exécute le fichier telechargements.sql dans Supabase.'+(gh?' En attendant, téléchargements depuis GitHub : <b>'+gh.total+'</b>.':'')+'</p>';
+ return '<h2>Téléchargements de l\'APK</h2><div class="grid"><div class="c"><div class="n">'+nb(dd.j1)+'</div><div class="l">Aujourd\'hui (24 h)</div></div><div class="c"><div class="n">'+nb(dd.j7)+'</div><div class="l">7 jours</div></div><div class="c"><div class="n">'+nb(dd.j30)+'</div><div class="l">30 jours</div></div><div class="c"><div class="n">'+nb(dd.total)+'</div><div class="l">Total'+(dd.depuis?' depuis le '+new Date(dd.depuis).toLocaleDateString("fr-FR"):'')+'</div></div></div>'
+ +'<h2>Téléchargements par jour (14 j)</h2>'+dayBars(dd.par_jour)
+ +(dd.par_pays&&dd.par_pays.length?'<h2>Téléchargements par pays</h2>'+bars(dd.par_pays.slice(0,8).map(function(x){return {p:flag(x.pays)+" "+cname(x.pays),n:x.n}}),"p","n"):'')
+ +(dd.par_version&&dd.par_version.length?'<h2>Téléchargements par version</h2>'+bars(dd.par_version.map(function(x){return {v:x.nom==="?"?"?":"1.0."+x.nom,n:x.n}}),"v","n"):'');}
+function opt(t,a,k,v){return a&&a.length?'<h2>'+t+'</h2>'+bars(a,k,v):'';}
 async function load(){
  $("body").innerHTML='<p class="mu">Chargement…</p>';
- var r=await sb.rpc("admin_stats");
+ var R=await Promise.all(["admin_stats","admin_stats2","admin_devices","admin_countries","admin_alerts","admin_usage","admin_usage_fact","admin_downloads"].map(function(n){return sb.rpc(n).then(function(x){return x},function(e){return {error:{message:String(e&&e.message||e)}}})}).concat([getDl()]));
+ var r=R[0];
  if(r.error){ if(/refuse/.test(r.error.message)){$("body").innerHTML='<p class="msg">Ce compte n\'est pas administrateur.</p>'}else{$("body").innerHTML='<p class="msg">Erreur : '+esc(r.error.message)+'</p>'}return}
- var s=r.data;
- var r2=await sb.rpc("admin_stats2"),s2=r2.error?null:r2.data;
- var dl=await getDl();
- var r3=await sb.rpc("admin_devices"),dv=r3.error?null:r3.data;
- var r4=await sb.rpc("admin_countries"),pc=r4.error?null:r4.data;
- var r5=await sb.rpc("admin_alerts"),al=r5.error?null:r5.data;
- var r6=await sb.rpc("admin_usage"),us6=r6.error?null:r6.data;
- var r7=await sb.rpc("admin_usage_fact");window.UFACT=r7.error?null:r7.data;
+ function ok(i){return R[i].error?null:R[i].data}
+ var s=r.data,s2=ok(1),dv=ok(2),pc=ok(3),al=ok(4),us6=ok(5),dd=ok(7),gh=R[8];window.UFACT=ok(6);
+ var dlN=dd?dd.total:(gh?gh.total:null);
  var goal=+(function(){try{return localStorage.getItem('goal')}catch(e){return 0}})()||1000;
- var nj=s.nouveaux_par_jour,mx=Math.max.apply(null,nj.map(function(x){return x.n}).concat([1]));
- $("body").innerHTML=alertsBlock(al)+controlBlock(al)+
- '<div class="grid"><div class="hero"><div class="n">'+s.total+'</div><div class="l">Utilisateurs de l\'application (appareils)</div></div>'+
- '<div class="hero"><div class="n">'+(dl?dl.total:'—')+'</div><div class="l">Téléchargements de l\'APK</div><button class="sec" id="dlz" style="margin-top:6px">Remettre à zéro</button></div></div>'+
- '<div class="c" style="margin:10px 0"><div class="l">Objectif avant le mode payant</div><div class="pb"><i style="width:'+Math.min(100,100*Math.max(s.total,dl?dl.total:0)/goal)+'%"></i></div><div><b>'+Math.max(s.total,dl?dl.total:0)+'</b> / <input class="t" id="goal" type="number" value="'+goal+'">'+'<button class="sec" id="gs">OK</button></div></div>'+
- '<div class="grid"><div class="c"><div class="n">'+s.total+'</div><div class="l">Téléphones (total)</div></div>'+
- '<div class="c"><div class="n">'+s.actifs_1j+'</div><div class="l">Actifs 24 h</div></div>'+
+ var nj=s.nouveaux_par_jour||[],npays=pc?pc.filter(function(x){return x.pays!=="??"}).length:null;
+ var big=Math.max(s.total,dlN||0);
+ $("body").innerHTML=alertsBlock(al)+
+ '<div class="grid" style="margin-top:12px"><div class="hero"><div class="n">'+nb(s.total)+'</div><div class="l">Utilisateurs (appareils)</div></div>'+
+ '<div class="hero"><div class="n">'+(dlN==null?'—':nb(dlN))+'</div><div class="l">Téléchargements de l\'APK</div></div></div>'+
+ '<div class="c" style="margin:10px 0"><div class="l">Objectif avant le mode payant</div><div class="pb"><i style="width:'+Math.min(100,100*big/goal)+'%"></i></div><div><b>'+nb(big)+'</b> / <input class="t" id="goal" type="number" value="'+goal+'">'+'<button class="sec" id="gs">OK</button></div></div>'+
+ '<div class="grid g3"><div class="c"><div class="n">'+s.actifs_1j+'</div><div class="l">Actifs 24 h</div></div>'+
  '<div class="c"><div class="n">'+s.actifs_7j+'</div><div class="l">Actifs 7 jours</div></div>'+
  '<div class="c"><div class="n">'+s.actifs_30j+'</div><div class="l">Actifs 30 jours</div></div>'+
- '<div class="c"><div class="n">'+s.exports+'</div><div class="l">Exports (total)</div></div>'+
- '<div class="c"><div class="n">'+s.exports_7j+'</div><div class="l">Exports 7 jours</div></div></div>'+
- (s2?'<div class="grid" style="margin-top:10px"><div class="c"><div class="n">'+s2.nouveaux_7j+'</div><div class="l">Nouveaux 7 jours</div></div><div class="c"><div class="n">'+s2.nouveaux_30j+'</div><div class="l">Nouveaux 30 jours</div></div><div class="c"><div class="n">'+(s.total?Math.round(100*s2.revenus/s.total):0)+' %</div><div class="l">Reviennent après le 1er jour</div></div><div class="c"><div class="n">'+(s2.anciens_7j?Math.round(100*s2.revenus_7j/s2.anciens_7j):0)+' %</div><div class="l">Anciens encore actifs (7 j)</div></div></div>':'<p class="mu">Pour voir fidélité et exports par jour : exécute admin2.sql dans Supabase.</p>')+
- usageBlock(us6)+
- '<h2>Services les plus utilisés</h2>'+bars(s.services,"nom","n")+
- (s2?'<h2>Services (7 derniers jours)</h2>'+bars(s2.services_7j,'nom','n')+'<h2>Formats exportés</h2>'+bars(s2.formats,'nom','n')+'<h2>Exports par jour (14 j)</h2>'+bars(s2.exports_par_jour,'jour','n'):'')+
- '<h2>Téléchargements par version</h2>'+(dl?(dl.list.length?bars(dl.list,'v','n'):'<p class="mu">Aucun téléchargement depuis la remise à zéro.</p>'):'<p class="mu">GitHub indisponible.</p>')+
+ (s2?'<div class="c"><div class="n">'+s2.nouveaux_7j+'</div><div class="l">Nouveaux 7 jours</div></div><div class="c"><div class="n">'+s2.nouveaux_30j+'</div><div class="l">Nouveaux 30 jours</div></div>':'')+
+ '<div class="c"><div class="n">'+(npays==null?'—':npays)+'</div><div class="l">Pays</div></div>'+
+ '<div class="c"><div class="n">'+nb(s.exports)+'</div><div class="l">Exports (total)</div></div>'+
+ '<div class="c"><div class="n">'+nb(s.exports_7j)+'</div><div class="l">Exports 7 jours</div></div>'+
+ (s2?'<div class="c"><div class="n">'+(s.total?Math.round(100*s2.revenus/s.total):0)+' %</div><div class="l">Reviennent après le 1er jour</div></div>':'')+'</div>'+
+ (s2?'':'<p class="mu">Pour voir les nouveaux et la fidélité : exécute admin2.sql dans Supabase.</p>')+
+ topPays(pc)+
+ dlBlock(dd,gh)+
+ opt('Services les plus utilisés',s.services,"nom","n")+
+ (s2?opt('Services (7 derniers jours)',s2.services_7j,'nom','n')+opt('Formats exportés',s2.formats,'nom','n')+(s2.exports_par_jour&&s2.exports_par_jour.length?'<h2>Exports par jour (14 j)</h2>'+dayBars(s2.exports_par_jour):''):'')+
+ '<details class="dt"><summary>📈 Utilisation détaillée (30 jours)</summary>'+usageBlock(us6)+'</details>'+
  '<h2>Dernières erreurs</h2>'+(s.erreurs.length?s.erreurs.map(function(e){return '<div class="err"><b>'+esc(e.e)+'</b> · '+esc(new Date(e.t).toLocaleString("fr-FR"))+' · '+esc(e.device)+'<br>'+esc(e.d)+'</div>'}).join(""):'<p class="mu">Aucune erreur 🎉</p>')+
- '<h2>Santé</h2><p class="mu">'+(s2?('Dernier signal reçu : '+esc(new Date(s2.dernier_signal).toLocaleString('fr-FR'))+' · Erreurs 7 jours : '+s2.erreurs_7j+' · Base : '+s2.base_mo+' Mo sur 500 Mo gratuits.'):'')+'</p><button class="sec" id="csv">Exporter en CSV</button>'+
- '<h2>Maintenance</h2><p class="mu">'+s.evenements+' événements enregistrés. Le nettoyage supprime ceux de plus de 90 jours.</p><button class="sec" id="pg">Nettoyer</button>';
-$("us").innerHTML='<div class="grid"><div class="hero"><div class="n">'+s.total+'</div><div class="l">Utilisateurs de l\'application (appareils)</div></div><div class="hero"><div class="n">'+s.actifs_7j+'</div><div class="l">Actifs 7 jours</div></div></div>'+
- '<h2>Nouveaux par jour (14 j)</h2><div class="days">'+nj.map(function(x){return '<i title="'+x.jour+': '+x.n+'" style="height:'+(100*x.n/mx)+'%"></i>'}).join("")+'</div><p class="mu">'+(nj.length?nj[0].jour+' → '+nj[nj.length-1].jour:'Aucun nouveau')+'</p>'+
- '<h2>Pays des utilisateurs</h2>'+paysBlock(pc)+'<h2>Versions</h2>'+bars(s.versions,"ver","n")+
- '<h2>Plateformes</h2>'+bars(s.plateformes,"plat","n")+
+ '<details class="dt"><summary>⚙️ Contrôle à distance et message</summary>'+controlBlock(al)+'</details>'+
+ '<details class="dt"><summary>🧹 Santé et maintenance</summary><p class="mu">'+(s2?('Dernier signal reçu : '+esc(new Date(s2.dernier_signal).toLocaleString('fr-FR'))+' · Erreurs 7 jours : '+s2.erreurs_7j+' · Base : '+s2.base_mo+' Mo sur '+LIM_MO+' Mo.'):'')+'</p><button class="sec" id="csv">Exporter les chiffres (CSV)</button><p class="mu">'+nb(s.evenements)+' événements enregistrés. Le nettoyage supprime ceux de plus de 90 jours.</p><button class="sec" id="pg">Nettoyer</button></details>'+
+ '<p class="mu" style="margin-top:16px">Mis à jour à '+new Date().toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})+'.</p>';
+$("us").innerHTML='<div class="grid"><div class="hero"><div class="n">'+nb(s.total)+'</div><div class="l">Utilisateurs (appareils)</div></div><div class="hero"><div class="n">'+(npays==null?'—':npays)+'</div><div class="l">Pays</div></div></div>'+
+ '<h2>Pays des utilisateurs</h2>'+paysTable(pc,dd?dd.par_pays:null)+
+ '<h2>Nouveaux par jour (14 j)</h2>'+dayBars(nj)+
+ '<h2>Versions de l\'application</h2>'+bars((s.versions||[]).map(function(x){return {v:verL(x.ver),n:x.n}}),"v","n")+
+ '<h2>Sur quoi ils l\'utilisent</h2>'+bars((s.plateformes||[]).map(function(x){return {p:PLATN[x.plat]||x.plat||"?",n:x.n}}),"p","n")+
  (dv?devUI(dv):'<p class="mu">Pour séparer ton téléphone des utilisateurs : exécute admin3.sql dans Supabase.</p>');
  if($("dvm"))$("dvm").onclick=function(){mark(true,false)};
  if($("dva"))$("dva").onclick=function(){Array.prototype.forEach.call(document.querySelectorAll(".dv"),function(c){c.checked=true});mark(true,true)};
  Array.prototype.forEach.call(document.querySelectorAll("[data-un]"),function(b){b.onclick=async function(){await sb.rpc("admin_mark",{p_ids:[b.getAttribute("data-un")],p_val:false});load()}});
- if($("dlz"))$("dlz").onclick=function(){if(!confirm("Remettre le compteur de téléchargements à zéro ? (le total GitHub n'est pas modifié, seul cet affichage repart de 0)"))return;try{localStorage.setItem("dl0",JSON.stringify(DL_RAW))}catch(e){}load()};
  $("gs").onclick=function(){try{localStorage.setItem('goal',$("goal").value)}catch(e){}load()};
- $("csv").onclick=function(){var L=[["indicateur","valeur"],["utilisateurs",s.total],["actifs_24h",s.actifs_1j],["actifs_7j",s.actifs_7j],["actifs_30j",s.actifs_30j],["exports",s.exports],["telechargements_apk",dl?dl.total:""]];s.services.forEach(function(x){L.push(["service:"+x.nom,x.n])});var b=new Blob([L.map(function(a){return a.join(";")}).join("\n")],{type:"text/csv"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="yiridesign_stats.csv";a.click()};
+ $("csv").onclick=function(){var L=[["indicateur","valeur"],["utilisateurs",s.total],["actifs_24h",s.actifs_1j],["actifs_7j",s.actifs_7j],["actifs_30j",s.actifs_30j],["exports",s.exports],["telechargements_apk",dlN==null?"":dlN]];
+  (pc||[]).forEach(function(x){L.push(["pays:"+cname(x.pays),x.n])});(dd&&dd.par_pays||[]).forEach(function(x){L.push(["telechargements:"+cname(x.pays),x.n])});s.services.forEach(function(x){L.push(["service:"+x.nom,x.n])});
+  var b=new Blob(["﻿"+L.map(function(a){return a.join(";")}).join("\n")],{type:"text/csv"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="yiridesign_stats.csv";a.click()};
  if($("fsave"))$("fsave").onclick=async function(){var f={};Array.prototype.forEach.call(document.querySelectorAll("[data-flag]"),function(c){f[c.getAttribute("data-flag")]=c.checked});var r=await sb.rpc("admin_config_set",{p_key:"flags",p_value:f});alert(r.error?r.error.message:"Enregistré. Les téléphones le verront à leur prochain signal.");load()};
  if($("msave"))$("msave").onclick=async function(){var t=$("mtxt").value.trim(),on=$("mon").checked&&t.length>0;var r=await sb.rpc("admin_config_set",{p_key:"message",p_value:{id:String(Date.now()),texte:t,actif:on}});alert(r.error?r.error.message:(on?"Message publié.":"Message retiré."));load()};
- $("pg").onclick=async function(){var p=await sb.rpc("admin_purge");alert(p.error?p.error.message:p.data+" événement(s) supprimé(s)");load()};
+ $("pg").onclick=async function(){if(!confirm("Supprimer les événements de plus de 90 jours ?"))return;var p=await sb.rpc("admin_purge");alert(p.error?p.error.message:p.data+" événement(s) supprimé(s)");load()};
 }
 async function boot(){
  var s=await sb.auth.getSession();
