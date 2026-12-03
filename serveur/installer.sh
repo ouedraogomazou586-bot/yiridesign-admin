@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installation du relais YiriDesign + serveur de détourage, sur un serveur Ubuntu 22.04 / 24.04 (à lancer en root).
+# Installation du relais YiriDesign + serveur de détourage, sur un serveur Ubuntu 22.04 / 24.04 / 26.04 (à lancer en root).
 # Mets relais.js, detourage.js et installer.sh dans le même dossier, puis : bash installer.sh relais.mondomaine.com
 set -e
 DOMAINE="$1"
@@ -46,7 +46,7 @@ sysctl -w vm.swappiness=30 >/dev/null; grep -q swappiness /etc/sysctl.conf || ec
 mkdir -p /opt/yiri-detourage && cp detourage.js /opt/yiri-detourage/detourage.js
 cd /opt/yiri-detourage
 [ -f package.json ] || echo '{"name":"yiri-detourage","private":true}' > package.json
-npm install --omit=dev --no-audit --no-fund onnxruntime-node@1.20.1 sharp@0.33.5
+npm install --omit=dev --no-audit --no-fund --onnxruntime-node-install-cuda=skip onnxruntime-node@1.20.1 sharp@0.33.5
 HF=https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main
 [ -s model.onnx ] || curl -fL --retry 3 -o model.onnx "$HF/onnx/model.onnx"
 [ -s preprocessor_config.json ] || curl -fL --retry 3 -o preprocessor_config.json "$HF/preprocessor_config.json" || true
