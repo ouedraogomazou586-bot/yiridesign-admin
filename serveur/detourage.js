@@ -1,0 +1,83 @@
+// YiriDesign — serveur de détourage (BiRefNet lite, licence MIT), sur ton propre serveur.
+// Écoute seulement en local (127.0.0.1) ; Caddy le publie en HTTPS sur /detourage.
+// Reçoit une photo (JPEG/PNG/WebP, 8 Mo max) et renvoie un PNG détouré (fond transparent).
+// Protégé par la même clé que le relais (en-tête x-relay-key). Une seule photo à la fois (mémoire 1 Go).
+"use strict";
+const http = require("http");
+const fs = require("fs");
+const crypto = require("crypto");
+const sharp = require("sharp");
+const ort = require(process.env.ORT_MODULE || "onnxruntime-node");
+
+const PORT = +(process.env.DET_PORT || 8081);
+const KEY = process.env.RELAY_KEY || "";
+const MODEL = process.env.DET_MODEL || "/opt/yiri-detourage/model.onnx";
+const CONF = process.env.DET_CONF || "/opt/yiri-detourage/preprocessor_config.json";
+const MAXB = 8 * 1024 * 1024;
+if (KEY.length < 32) { console.error("RELAY_KEY manquante ou trop courte"); process.exit(1); }
+
+// réglages du modèle : lus dans preprocessor_config.json s'il existe (sinon valeurs de BiRefNet)
+let SIZE = 1024, MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
+try {
+  const c = JSON.parse(fs.readFileSync(CONF, "utf8"));
+  const s = c.size || {}; SIZE = +(s.height || s.shortest_edge || c.size || SIZE) || SIZE;
+  if (Array.isArray(c.image_mean)) MEAN = c.image_mean; if (Array.isArray(c.image_std)) STD = c.image_std;
+} catch (_) {}
+if (process.env.DET_SIZE) SIZE = +process.env.DET_SIZE;
+if (process.env.DET_MEAN) MEAN = JSON.parse(process.env.DET_MEAN);
+if (process.env.DET_STD) STD = JSON.parse(process.env.DET_STD);
+const SIGMOID = process.env.DET_SIGMOID !== "0"; // BiRefNet renvoie des logits
+
+let SESS = null;
+async function sess() {
+  if (!SESS) SESS = await ort.InferenceSession.create(MODEL, { executionProviders: ["cpu"], graphOptimizationLevel: "all", intraOpNumThreads: 1, enableMemPattern: false });
+  return SESS;
+}
+
+// file d'attente : une photo à la fois
+let chain = Promise.resolve(), waiting = 0;
+function queue(fn) { waiting++; const p = chain.then(fn, fn); chain = p.catch(() => {}); return p.finally(() => { waiting--; }); }
+
+async function cutout(buf) {
+  const img = sharp(buf, { failOn: "none" }).rotate(); // respecte l'orientation de la photo
+  const meta = await img.metadata();
+  let W = meta.width || 0, H = meta.height || 0;
+  if (!W || !H) throw new Error("image_illisible");
+  const k = Math.min(1, 1600 / Math.max(W, H)); W = Math.round(W * k); H = Math.round(H * k);
+  const rgb = await img.clone().resize(W, H).removeAlpha().raw().toBuffer();
+  const inp = await sharp(rgb, { raw: { width: W, height: H, channels: 3 } }).resize(SIZE, SIZE, { fit: "fill" }).raw().toBuffer();
+  const N = SIZE * SIZE, f = new Float32Array(3 * N);
+  for (let i = 0; i < N; i++) for (let c = 0; c < 3; c++) f[c * N + i] = (inp[i * 3 + c] / 255 - MEAN[c]) / STD[c];
+  const s = await sess();
+  const out = await s.run({ [s.inputNames[0]]: new ort.Tensor("float32", f, [1, 3, SIZE, SIZE]) });
+  const o = out[s.outputNames[s.outputNames.length - 1]] || Object.values(out)[0];
+  const v = o.data, m = Buffer.alloc(N);
+  for (let i = 0; i < N; i++) { let t = v[i]; if (SIGMOID) t = 1 / (1 + Math.exp(-t)); m[i] = Math.max(0, Math.min(255, Math.round(t * 255))); }
+  const mask = await sharp(m, { raw: { width: SIZE, height: SIZE, channels: 1 } }).resize(W, H, { fit: "fill", kernel: "lanczos3" }).raw().toBuffer();
+  const rgba = Buffer.alloc(W * H * 4);
+  for (let i = 0; i < W * H; i++) { rgba[i * 4] = rgb[i * 3]; rgba[i * 4 + 1] = rgb[i * 3 + 1]; rgba[i * 4 + 2] = rgb[i * 3 + 2]; rgba[i * 4 + 3] = mask[i]; }
+  return sharp(rgba, { raw: { width: W, height: H, channels: 4 } }).png({ compressionLevel: 6 }).toBuffer();
+}
+
+function same(a, b) { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); }
+function send(res, st, body, type) { res.writeHead(st, { "Content-Type": type || "application/json", "Cache-Control": "no-store" }); res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)); }
+
+http.createServer((req, res) => {
+  const u = (req.url || "").split("?")[0];
+  if (req.method === "GET" && u === "/detourage/sante") return send(res, 200, { ok: true, attente: waiting, taille: SIZE });
+  if (req.method !== "POST" || u !== "/detourage") return send(res, 404, { erreur: "introuvable" });
+  if (!same(req.headers["x-relay-key"] || "", KEY)) return send(res, 401, { erreur: "cle" });
+  if (waiting >= 4) return send(res, 503, { erreur: "occupe" });
+  const parts = []; let n = 0, big = false;
+  req.on("data", (d) => { n += d.length; if (n > MAXB) { big = true; req.destroy(); } else parts.push(d); });
+  req.on("end", () => {
+    if (big) return;
+    const buf = Buffer.concat(parts); if (buf.length < 500) return send(res, 400, { erreur: "image_invalide" });
+    const t0 = Date.now();
+    queue(() => Promise.race([cutout(buf), new Promise((_, r) => setTimeout(() => r(new Error("delai")), 90000))]))
+      .then((png) => { console.log("détourage ok", Date.now() - t0, "ms"); send(res, 200, png, "image/png"); })
+      .catch((e) => { console.error("détourage erreur", e && e.message); send(res, 500, { erreur: "echec" }); });
+  });
+}).listen(PORT, "127.0.0.1", () => console.log("détourage prêt sur 127.0.0.1:" + PORT + " (taille " + SIZE + ")"));
+// le modèle est chargé dès le démarrage, pour que la 1re photo ne soit pas plus lente
+sess().then(() => console.log("modèle chargé")).catch((e) => console.error("modèle non chargé :", e.message));
