@@ -1,0 +1,58 @@
+#!/bin/bash
+# YiriDesign : interrupteur du modèle de détourage.  À lancer en root sur le serveur.
+#   bash modele.sh etat       -> montre le modèle utilisé, la mémoire et les derniers temps de détourage
+#   bash modele.sh complet    -> installe (si besoin) et active BiRefNet COMPLET (plus précis, plus lent, plus gourmand)
+#   bash modele.sh lite       -> revient au modèle allégé (rapide, déjà installé)
+# Le modèle allégé n'est jamais supprimé : on peut basculer dans les deux sens.
+set -e
+D=/opt/yiri-detourage
+DROP=/etc/systemd/system/yiri-detourage.service.d
+FULL="$D/model-complet.onnx"
+HF=https://huggingface.co/onnx-community/BiRefNet-ONNX/resolve/main
+RAW=https://raw.githubusercontent.com/ouedraogomazou586-bot/yiridesign-admin/main/serveur
+
+etat() {
+  if [ -f "$DROP/modele.conf" ]; then echo "Modèle actif : COMPLET"; else echo "Modèle actif : ALLÉGÉ (lite)"; fi
+  echo "--- mémoire ---"; free -h | sed -n 1,3p
+  echo "--- derniers détourages ---"; journalctl -u yiri-detourage -n 40 --no-pager 2>/dev/null | grep -E "détourage ok|erreur|modèle" | tail -8 || true
+  echo "--- santé ---"; curl -s http://127.0.0.1:8081/detourage/sante; echo
+}
+
+attendre() {
+  echo "Chargement du modèle (jusqu'à 3 minutes)…"
+  for i in $(seq 1 90); do
+    if journalctl -u yiri-detourage --since "$T0" --no-pager 2>/dev/null | grep -q "modèle chargé"; then echo "Modèle chargé."; return 0; fi
+    if journalctl -u yiri-detourage --since "$T0" --no-pager 2>/dev/null | grep -q "modèle non chargé"; then echo "ERREUR : le modèle n'a pas pu se charger (mémoire ?). Reviens à l'allégé : bash modele.sh lite"; return 1; fi
+    sleep 2
+  done
+  echo "Pas de confirmation après 3 minutes : lance « bash modele.sh etat »."; return 1
+}
+
+case "$1" in
+  etat) etat ;;
+  lite)
+    rm -f "$DROP/modele.conf"; systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
+    attendre || true; etat ;;
+  complet)
+    [ "$(id -u)" = 0 ] || { echo "À lancer en root."; exit 1; }
+    # 1) place sur le disque (modèle ≈ 1 Go)
+    AV=$(df -BG --output=avail "$D" | tail -1 | tr -dc 0-9); [ "${AV:-0}" -ge 4 ] || { echo "Pas assez de place disque."; exit 1; }
+    # 2) mémoire de secours supplémentaire (le modèle complet est gros) : 4 Go de plus, une seule fois
+    if [ ! -f /swapfile2 ]; then
+      fallocate -l 4G /swapfile2 && chmod 600 /swapfile2 && mkswap /swapfile2 >/dev/null && swapon /swapfile2 && echo '/swapfile2 none swap sw 0 0' >> /etc/fstab
+    fi
+    # 3) code à jour (réglage du nombre de threads) puis téléchargement du modèle complet
+    curl -fsSL "$RAW/detourage.js" -o "$D/detourage.js.new" && mv "$D/detourage.js.new" "$D/detourage.js"
+    if [ ! -s "$FULL" ] || [ "$(stat -c%s "$FULL")" -lt 900000000 ]; then
+      echo "Téléchargement du modèle complet (≈ 1 Go, quelques minutes)…"
+      curl -fL --retry 3 -o "$FULL.part" "$HF/onnx/model.onnx" && mv "$FULL.part" "$FULL"
+    fi
+    if [ "$(stat -c%s "$FULL")" -lt 900000000 ]; then echo "ERREUR : modèle incomplet, relance la commande."; rm -f "$FULL"; exit 1; fi
+    chown yirirelais "$FULL"; chown yirirelais "$D/detourage.js"
+    # 4) interrupteur : un petit fichier de réglage, supprimé par « lite »
+    mkdir -p "$DROP"
+    printf '[Service]\nEnvironment=DET_MODEL=%s\nEnvironment=DET_THREADS=2\n' "$FULL" > "$DROP/modele.conf"
+    systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
+    attendre || true; etat ;;
+  *) echo "Usage : bash modele.sh etat | complet | lite"; exit 1 ;;
+esac

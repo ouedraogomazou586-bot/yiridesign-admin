@@ -30,7 +30,7 @@ const SIGMOID = process.env.DET_SIGMOID !== "0"; // BiRefNet renvoie des logits
 
 let SESS = null;
 async function sess() {
-  if (!SESS) SESS = await ort.InferenceSession.create(MODEL, { executionProviders: ["cpu"], graphOptimizationLevel: "all", intraOpNumThreads: 1, enableMemPattern: false });
+  if (!SESS) SESS = await ort.InferenceSession.create(MODEL, { executionProviders: ["cpu"], graphOptimizationLevel: "all", intraOpNumThreads: Math.max(1, Math.min(2, +process.env.DET_THREADS || 1)), enableMemPattern: false });
   return SESS;
 }
 
