@@ -85,6 +85,36 @@ export async function retouche(p: any) {
   return await imageDepuis(prompt, img);
 }
 
+// ---------- Photo d'identité en costume (photo de la personne + photo de tenue en référence, facultative) ----------
+// Reçoit : image (la personne), ref (facultatif : seulement le vêtement, du cou vers le bas), tenue ("costume" ou "cravate"),
+// couleur (sans photo modèle) : marine, noir, gris, bleu ou beige.
+// Le visage, la tête et le cou doivent rester identiques : l'application les remet de toute façon par-dessus.
+export async function costume(p: any) {
+  const img = nettoyerImage(p.image);
+  const ref = p.ref ? nettoyerImage(p.ref) : "";
+  const cravate = String(p.tenue) === "cravate";
+  const COUL: Record<string, string> = { marine: "dark navy", noir: "black", gris: "charcoal grey", bleu: "medium blue", beige: "light beige" };
+  const coul = COUL[String(p.couleur)] || COUL.marine;
+  const garde = "Keep EXACTLY unchanged: the face, head, hair, ears, neck, skin tone, expression, head position and size, framing, and the plain background. " +
+    "Do not change or retouch the face in any way. The shoulders must stay natural, level and facing the camera. Passport-style frontal portrait. No text, no logo, no accessories.";
+  const parts: unknown[] = [{ inlineData: { mimeType: "image/jpeg", data: img } }];
+  let prompt: string;
+  if (ref) {
+    parts.push({ inlineData: { mimeType: "image/jpeg", data: ref } });
+    prompt = "The first image is the portrait of a person. The second image shows a garment used ONLY as a style reference. " +
+      "Dress the person of the first image in the same kind of garment as in the second image (same cut, color, collar, shirt and tie if any). " +
+      "Never copy the face, skin, hair or body of whoever is in the second image. " + garde;
+  } else {
+    prompt = "Dress the person in this portrait in a well-fitted " + coul + " business suit jacket with a plain white dress shirt" +
+      (cravate ? " and a plain dark tie" : " with an open collar and no tie") + ". " + garde;
+  }
+  parts.push({ text: prompt });
+  const j = await appeler(modeleImage(), { contents: [{ role: "user", parts }], generationConfig: { responseModalities: ["TEXT", "IMAGE"] } });
+  const r = (j?.candidates?.[0]?.content?.parts || []).find((x: any) => x?.inlineData?.data);
+  if (!r) throw new Error("image_vide");
+  return { image: r.inlineData.data, mime: r.inlineData.mimeType || "image/png" };
+}
+
 // ---------- Lecture améliorée du texte d'une image ----------
 export async function ocr(p: any) {
   const img = nettoyerImage(p.image);

@@ -14,6 +14,7 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   fond: gemini.fond,     // Gemini
   logo: gemini.logo,     // Gemini
   retouche: gemini.retouche, // Gemini
+  costume: gemini.costume, // Gemini (photo d'identité en costume)
   ocr: gemini.ocr,       // Gemini
   doc: gemini.doc,       // Gemini
   clip: clipSvc,
