@@ -72,6 +72,11 @@ async function cutout(buf, portrait, masque) {
   console.log("masque " + (portrait ? "portrait" : "précis") + " couverture=" + couv.toFixed(3));
   if (!(couv > 0.03)) throw new Error("masque_vide");
   const mask = await sharp(m, { raw: { width: PW, height: PH, channels: 1 } }).resize(W, H, { fit: "fill", kernel: "lanczos3" }).extractChannel(0).raw().toBuffer();
+  // contrôle final : le masque agrandi doit ressembler au masque du modèle (sinon le client paierait pour un résultat faux)
+  if (mask.length !== W * H) throw new Error("masque_taille");
+  let s2 = 0; for (let i = 0; i < W * H; i++) s2 += mask[i];
+  const couv2 = s2 / (255 * W * H);
+  if (!(couv2 > 0.03 && couv2 < 0.97) || Math.abs(couv2 - couv) > 0.08) { console.error("masque final incohérent", couv.toFixed(3), couv2.toFixed(3)); throw new Error("masque_incoherent"); }
   // « masque seul » : on renvoie juste le masque gris (≈ 30 à 80 Ko au lieu de 2 à 3 Mo) ; le téléphone a déjà la photo
   if (masque) return sharp(mask, { raw: { width: W, height: H, channels: 1 } }).png({ compressionLevel: 9 }).toBuffer();
   const rgba = Buffer.alloc(W * H * 4);
