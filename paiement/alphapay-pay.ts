@@ -80,10 +80,8 @@ Deno.serve(async (req) => {
       let q: { id: number; montant: number; nom: string };
       try { q = (await rpc("ap_creer", { p_device: dev, p_kind: kd, p_idx: ix, p_operateur: "Page AlphaPay" })) as typeof q; }
       catch (e) { return J({ ok: false, error: String((e as Error).message).slice(0, 80) }, 400); }
-      const rr = await fetch(BASE + "/checkout-sessions/", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json", "Idempotency-Key": "yiri-" + q.id },
-        body: JSON.stringify({
+      // Frais : à la charge de YiriDesign (« DEDUCTED » = retirés de ce que tu reçois) ; le client paie juste le prix affiché.
+      const corps = (frais: boolean) => JSON.stringify({
           amount: Number(q.montant).toFixed(2),
           currency: "XOF",
           description: "YiriDesign Premium - " + q.nom,
@@ -91,8 +89,11 @@ Deno.serve(async (req) => {
           customer_name: "Client YiriDesign",
           return_url: "https://yiridesign.com/?paiement=retour",
           metadata: { paiement: q.id, device: dev },   // pas de pays imposé : le client le choisit sur la page
-        }),
-      });
+          ...(frais ? { fee_charge_mode: "DEDUCTED" } : {}),
+        });
+      const envoi = (frais: boolean) => fetch(BASE + "/checkout-sessions/", { method: "POST", headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json", "Idempotency-Key": "yiri-" + q.id + (frais ? "" : "-b") }, body: corps(frais) });
+      let rr = await envoi(true);
+      if (rr.status === 400) { console.error("fee_charge_mode refusé, nouvel essai sans"); rr = await envoi(false); }   // si AlphaPay ne connaît pas ce réglage ici
       const tt = await rr.text(); const cs = lire(tt) as { id?: string; checkout_url?: string };
       if (!rr.ok || !cs?.id || !/^https:\/\//.test(String(cs.checkout_url || ""))) {
         await rpc("ap_echec_id", { p_id: q.id, p_motif: ("page refus " + rr.status + " " + tt).slice(0, 300) }).catch(() => {});
