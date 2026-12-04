@@ -2,6 +2,7 @@
 // Secrets : GEMINI_API_KEY, IA_TEXT_MODEL (lecture et texte), IA_IMAGE_MODEL (images)
 // L'image est toujours reçue en base64 (avec ou sans le début « data:image/…;base64, »).
 
+import { avecSecours, CHAINE_TEXTE, CHAINE_IMAGE } from "./modeles.ts";
 const API = "https://generativelanguage.googleapis.com/v1beta/models/";
 const net = (s: unknown, n: number) => String(s ?? "").replace(/[\u0000-\u001f<>{}`]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const hex = (c: unknown) => (/^#[0-9a-f]{6}$/i.test(String(c)) ? String(c) : "");
@@ -11,16 +12,14 @@ function nettoyerImage(s: unknown): string {
   if (t.length < 400 || t.length > 6_000_000 || !/^[A-Za-z0-9+/=]+$/.test(t)) throw new Error("image_invalide");
   return t;
 }
-async function appeler(model: string, body: unknown): Promise<any> {
+async function appeler(chaine: string[], body: unknown): Promise<any> {
   const key = Deno.env.get("GEMINI_API_KEY"); if (!key) throw new Error("fournisseur_non_configure");
-  const r = await fetch(`${API}${model}:generateContent`, {
+  return await avecSecours(chaine, (m) => fetch(`${API}${m}:generateContent`, {
     method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" }, body: JSON.stringify(body),
-  });
-  if (!r.ok) throw new Error("fournisseur_" + r.status);
-  return await r.json();
+  }), (r) => r.json(), "fournisseur_");
 }
-const modeleTexte = () => Deno.env.get("IA_TEXT_MODEL") || "gemini-2.5-flash";
-const modeleImage = () => Deno.env.get("IA_IMAGE_MODEL") || "gemini-2.5-flash-image";
+const modeleTexte = () => CHAINE_TEXTE();
+const modeleImage = () => CHAINE_IMAGE();
 
 async function texteDepuis(system: string, parts: unknown[], maxTokens: number): Promise<string> {
   const j = await appeler(modeleTexte(), {

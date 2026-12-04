@@ -1,19 +1,17 @@
 // GEMINI 3/4 : appel à Gemini pour le texte (accroche, améliorer, texte de voix off)
+import { avecSecours, CHAINE_TEXTE } from "./modeles.ts";
 import { buildScriptPrompt, cleanScript, buildImprovePrompt, cleanImprove, buildTextPrompt } from "./gemini_2_prompts.ts";
 
 async function geminiTexte(system: string, user: string, maxTokens: number): Promise<string> {
   const key = Deno.env.get("GEMINI_API_KEY"); if (!key) throw new Error("fournisseur_non_configure");
-  const model = Deno.env.get("IA_TEXT_MODEL") || "gemini-2.5-flash";
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+  const j = await avecSecours(CHAINE_TEXTE(), (model) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: user }] }],
       generationConfig: { maxOutputTokens: maxTokens, temperature: 0.8, thinkingConfig: { thinkingBudget: 0 } },
     }),
-  });
-  if (!r.ok) throw new Error("fournisseur_texte_" + r.status);
-  const j = await r.json();
+  }), (r) => r.json(), "fournisseur_texte_");
   const t = (j?.candidates?.[0]?.content?.parts || []).map((x: any) => x?.text || "").join("").trim();
   if (!t) throw new Error("reponse_vide");
   return t;
