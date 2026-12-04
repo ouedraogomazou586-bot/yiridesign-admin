@@ -4,7 +4,8 @@
 #   bash modele.sh complet    -> installe (si besoin) et active BiRefNet COMPLET (plus précis, plus lent, plus gourmand)
 #   bash modele.sh lite       -> revient au modèle allégé (rapide, déjà installé)
 #   bash modele.sh rapide     -> utilise les 2 cœurs du serveur (détourage Premium plus rapide)
-#   bash modele.sh normal     -> revient à 1 cœur
+#   bash modele.sh vite       -> traite la photo en 768 px au lieu de 1024 (environ 1,7 fois plus rapide, 1 cœur)
+#   bash modele.sh normal     -> revient au réglage d'origine (1 cœur, 1024 px)
 # Le modèle allégé n'est jamais supprimé : on peut basculer dans les deux sens.
 set -e
 D=/opt/yiri-detourage
@@ -62,8 +63,14 @@ case "$1" in
     mkdir -p "$DROP"; printf '[Service]\nEnvironment=DET_THREADS=2\n' > "$DROP/vitesse.conf"
     systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
     attendre || true; etat; echo "Fais maintenant 2 détourages Premium, puis : bash modele.sh etat  (regarde les temps)." ;;
+  vite)
+    [ "$(id -u)" = 0 ] || { echo "À lancer en root."; exit 1; }
+    curl -fsSL "$RAW/detourage.js" -o "$D/detourage.js.new" && mv "$D/detourage.js.new" "$D/detourage.js"; chown yirirelais "$D/detourage.js" 2>/dev/null || true
+    mkdir -p "$DROP"; printf '[Service]\nEnvironment=DET_THREADS=1\nEnvironment=DET_SIZE=768\n' > "$DROP/vitesse.conf"
+    systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
+    attendre || true; etat; echo "Fais maintenant 2 détourages Premium (un à la fois), puis : bash modele.sh etat  (regarde les temps)." ;;
   normal)
     rm -f "$DROP/vitesse.conf"; systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
     attendre || true; etat ;;
-  *) echo "Usage : bash modele.sh etat | complet | lite | rapide | normal"; exit 1 ;;
+  *) echo "Usage : bash modele.sh etat | complet | lite | rapide | vite | normal"; exit 1 ;;
 esac

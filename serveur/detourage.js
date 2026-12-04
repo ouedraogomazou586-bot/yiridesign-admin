@@ -74,7 +74,7 @@ http.createServer((req, res) => {
     if (big) return;
     const buf = Buffer.concat(parts); if (buf.length < 500) return send(res, 400, { erreur: "image_invalide" });
     const t0 = Date.now();
-    queue(() => Promise.race([cutout(buf), new Promise((_, r) => setTimeout(() => r(new Error("delai")), 90000))]))
+    queue(() => Promise.race([cutout(buf), new Promise((_, r) => setTimeout(() => r(new Error("delai")), +process.env.DET_TIMEOUT || 110000))]))
       .then((png) => { console.log("détourage ok", Date.now() - t0, "ms"); send(res, 200, png, "image/png"); })
       .catch((e) => { console.error("détourage erreur", e && e.message); send(res, 500, { erreur: "echec" }); });
   });
