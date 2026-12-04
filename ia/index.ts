@@ -11,7 +11,7 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   text: gemini.text,     // Gemini
   voix: gemini.voix,     // Gemini
   bg: serveur.bg,        // ton serveur (PhotoRoom en secours)
-  studio: (p) => serveur.bg(p, "photoroom"), // Portrait studio : PhotoRoom d'abord, ton serveur en secours
+  studio: (p) => serveur.bg(p, "photoroom_seul"), // Portrait studio : PhotoRoom uniquement (pas de secours serveur)
   fond: gemini.fond,     // Gemini
   logo: gemini.logo,     // Gemini
   retouche: gemini.retouche, // Gemini

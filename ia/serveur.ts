@@ -5,7 +5,7 @@ import { b64ToBytes, bytesToB64 } from "./commun.ts";
 
 // premier : "serveur" = ton serveur d'abord (gratuit, lent), PhotoRoom en secours ; "photoroom" = l'inverse.
 // Si le premier choix échoue ou n'a plus de crédit, l'autre prend le relais : le client est servi quand même.
-export async function bg(p: any, premier: "serveur" | "photoroom" = "serveur") {
+export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_seul" = "serveur") {
   const portrait = p?.mode === "portrait"; // photo d'identité : modèle portrait rapide, TON serveur uniquement
   const bytes = b64ToBytes(String(p.image || ""));
   if (bytes.length < 500 || bytes.length > 6_000_000) throw new Error("image_invalide");
@@ -27,13 +27,14 @@ export async function bg(p: any, premier: "serveur" | "photoroom" = "serveur") {
     fd.append("image_file", new Blob([bytes], { type: "image/jpeg" }), "photo.jpg");
     fd.append("format", "png");
     const r = await fetch("https://sdk.photoroom.com/v1/segment", { method: "POST", headers: { "x-api-key": prk! }, body: fd, signal: AbortSignal.timeout(ms) });
-    if (!r.ok) throw new Error("fournisseur_image_" + r.status);
+    if (!r.ok) throw new Error("image_echec_" + r.status);
     return { image: bytesToB64(new Uint8Array(await r.arrayBuffer())), mime: "image/png", fournisseur: "photoroom" };
   };
 
   const ordre: string[] = [];
-  const S = !!(url && rk), P = !!prk && !portrait;
-  if (premier === "photoroom") { if (P) ordre.push("p"); if (S) ordre.push("s"); }
+  const seul = premier === "photoroom_seul"; // Portrait studio : PhotoRoom uniquement, ton serveur ne sait pas faire la lumière
+  const S = !!(url && rk) && !seul, P = !!prk && !portrait;
+  if (premier !== "serveur") { if (P) ordre.push("p"); if (S) ordre.push("s"); }
   else { if (S) ordre.push("s"); if (P) ordre.push("p"); }
   let derniere: unknown = new Error("fournisseur_non_configure");
   for (let i = 0; i < ordre.length; i++) {
