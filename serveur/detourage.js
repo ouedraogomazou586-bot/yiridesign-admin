@@ -54,12 +54,14 @@ async function cutout(buf, portrait, masque) {
   if (!W || !H) throw new Error("image_illisible");
   const k = Math.min(1, (portrait ? 1280 : 1600) / Math.max(W, H)); W = Math.round(W * k); H = Math.round(H * k);
   const rgb = await img.clone().resize(W, H).removeAlpha().raw().toBuffer();
+  // portrait : méthode officielle MODNet, côté court à 512 en gardant les proportions (multiples de 32)
+  const kk = 512 / Math.min(W, H), PW = portrait ? Math.max(32, Math.floor(W * kk / 32) * 32) : SIZE, PH = portrait ? Math.max(32, Math.floor(H * kk / 32) * 32) : SIZE;
   const SZ = portrait ? 512 : SIZE, mean = portrait ? [0.5, 0.5, 0.5] : MEAN, std = portrait ? [0.5, 0.5, 0.5] : STD, sig = portrait ? false : SIGMOID;
-  const inp = await sharp(rgb, { raw: { width: W, height: H, channels: 3 } }).resize(SZ, SZ, { fit: "fill" }).raw().toBuffer();
-  const N = SZ * SZ, f = new Float32Array(3 * N);
+  const inp = await sharp(rgb, { raw: { width: W, height: H, channels: 3 } }).resize(PW, PH, { fit: "fill" }).raw().toBuffer();
+  const N = PW * PH, f = new Float32Array(3 * N);
   for (let i = 0; i < N; i++) for (let c = 0; c < 3; c++) f[c * N + i] = (inp[i * 3 + c] / 255 - mean[c]) / std[c];
   const s = portrait ? await sess2() : await sess();
-  const out = await s.run({ [s.inputNames[0]]: new ort.Tensor("float32", f, [1, 3, SZ, SZ]) });
+  const out = await s.run({ [s.inputNames[0]]: new ort.Tensor("float32", f, [1, 3, PH, PW]) });
   const o = out[s.outputNames[s.outputNames.length - 1]] || Object.values(out)[0];
   const v = o.data, m = Buffer.alloc(N);
   if (portrait) { let mn = Infinity, mx = -Infinity, nan = 0; for (let i = 0; i < N; i++) { const t = v[i]; if (t !== t) nan++; else { if (t < mn) mn = t; if (t > mx) mx = t; } } console.log("sortie portrait type=" + (o.type || "?") + " min=" + mn + " max=" + mx + " nan=" + nan + " taille=" + N + "/" + v.length); }
@@ -69,7 +71,7 @@ async function cutout(buf, portrait, masque) {
   const couv = somme / (255 * N);
   console.log("masque " + (portrait ? "portrait" : "précis") + " couverture=" + couv.toFixed(3));
   if (!(couv > 0.03)) throw new Error("masque_vide");
-  const mask = await sharp(m, { raw: { width: SZ, height: SZ, channels: 1 } }).resize(W, H, { fit: "fill", kernel: "lanczos3" }).raw().toBuffer();
+  const mask = await sharp(m, { raw: { width: PW, height: PH, channels: 1 } }).resize(W, H, { fit: "fill", kernel: "lanczos3" }).raw().toBuffer();
   // « masque seul » : on renvoie juste le masque gris (≈ 30 à 80 Ko au lieu de 2 à 3 Mo) ; le téléphone a déjà la photo
   if (masque) return sharp(mask, { raw: { width: W, height: H, channels: 1 } }).png({ compressionLevel: 9 }).toBuffer();
   const rgba = Buffer.alloc(W * H * 4);
