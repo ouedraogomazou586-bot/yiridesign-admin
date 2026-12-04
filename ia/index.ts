@@ -11,7 +11,7 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   text: gemini.text,     // Gemini
   voix: gemini.voix,     // Gemini
   bg: serveur.bg,        // ton serveur (PhotoRoom en secours)
-  studio: serveur.bg,    // Portrait studio : même détourage, prix et journal à part
+  studio: (p) => serveur.bg(p, "photoroom"), // Portrait studio : PhotoRoom d'abord, ton serveur en secours
   fond: gemini.fond,     // Gemini
   logo: gemini.logo,     // Gemini
   retouche: gemini.retouche, // Gemini
@@ -29,21 +29,73 @@ function trouver(kind: string): ((p: any) => Promise<unknown>) | null {
   return null;
 }
 
+// Services « payés une fois le résultat prêt » : on ne retire les crédits qu'après la réussite
+const APRES = new Set(["bg", "studio"]);
+
+async function verifier(kind: string, device: string) {
+  const cfg = await rpc("get_ia", {});
+  if (cfg?.actif !== true) throw new Error("ia_inactive");
+  const prix = Number(cfg?.prix?.[kind] || 0);
+  if (!(prix > 0)) throw new Error("service_non_disponible");
+  const st = await rpc("ia_statut", { p_device: device });
+  if (!st?.abo && !(Number(st?.solde) >= prix)) throw new Error("solde_insuffisant");
+}
+
+// Réservé au compte administrateur connecté (les utilisateurs de l'application n'ont pas de compte)
+async function estAdmin(req: Request): Promise<boolean> {
+  const t = (req.headers.get("authorization") || "").replace(/^Bearer /i, "");
+  if (!t) return false;
+  try {
+    const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/auth/v1/user`, { headers: { apikey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, Authorization: `Bearer ${t}` } });
+    if (!r.ok) return false;
+    const u = await r.json();
+    return !!(u && u.id);
+  } catch (_) { return false; }
+}
+
+async function soldePhotoroom() {
+  const k = Deno.env.get("PHOTOROOM_API_KEY");
+  if (!k) return { ok: false, error: "cle_absente" };
+  const r = await fetch("https://image-api.photoroom.com/v2/account", { headers: { "x-api-key": k }, signal: AbortSignal.timeout(15_000) });
+  if (!r.ok) return { ok: false, error: "photoroom_" + r.status };
+  const j = await r.json();
+  return { ok: true, disponibles: j?.images?.available ?? null, inclus: j?.images?.subscription ?? null, plan: j?.plan ?? null };
+}
+
 export const handler = async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return J({ ok: false, error: "methode" }, 405);
   let b: any; try { b = await req.json(); } catch (_) { return J({ ok: false, error: "json" }, 400); }
+  if (b.action === "photoroom_solde") {
+    if (!(await estAdmin(req))) return J({ ok: false, error: "refuse" }, 403);
+    try { return J(await soldePhotoroom()); } catch (_) { return J({ ok: false, error: "reseau" }, 502); }
+  }
   const kind = String(b.kind || ""), device = String(b.device || "");
   const svc = trouver(kind);
   if (!svc) return J({ ok: false, error: "service_inconnu" }, 400);
-  let sp: any;
-  try { sp = await rpc("ia_spend", { p_device: device, p_kind: kind }); }
-  catch (e) { return J({ ok: false, error: String((e as Error).message || e).slice(0, 60) }, 402); }
+  const msg = (e: unknown) => String((e as Error).message || e).slice(0, 60);
   const t0 = Date.now();
   // Journal des fournisseurs (n'empêche jamais le service de répondre)
   const noter = async (prov: string, ok: boolean, secours: boolean) => {
     try { await rpc("ia_prov_log", { p_service: kind, p_fournisseur: prov, p_ok: ok, p_ms: Date.now() - t0, p_secours: secours }); } catch (_) {}
   };
+  if (APRES.has(kind)) {
+    // 1) vérifier le solde SANS rien retirer  2) faire le travail  3) retirer les crédits seulement si le résultat est prêt
+    try { await verifier(kind, device); } catch (e) { return J({ ok: false, error: msg(e), debite: false }, 402); }
+    let out: Record<string, unknown>;
+    try { out = await svc(b.payload || {}) as Record<string, unknown>; }
+    catch (e) { await noter("?", false, false); return J({ ok: false, error: msg(e), debite: false }, 502); }
+    let sp2: any;
+    try { sp2 = await rpc("ia_spend", { p_device: device, p_kind: kind }); }
+    catch (e) { return J({ ok: false, error: msg(e), debite: false }, 402); }   // pas de crédit retiré = pas de résultat livré
+    const prov2 = String(out?.fournisseur || "interne"), secours2 = out?.secours === true;
+    delete out?.fournisseur; delete out?.secours;
+    await noter(prov2, true, secours2);
+    return J({ ok: true, solde: sp2.solde, cout: sp2.cout, ...(out as object) });
+  }
+  let sp: any;
+  try { sp = await rpc("ia_spend", { p_device: device, p_kind: kind }); }
+  catch (e) { return J({ ok: false, error: msg(e) }, 402); }
   try {
     const out = await svc(b.payload || {}) as Record<string, unknown>;
     const prov = String(out?.fournisseur || (kind.startsWith("app_") ? "interne" : "gemini"));

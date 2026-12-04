@@ -400,6 +400,13 @@ async function prov(){
  var r=await sb.rpc("admin_fournisseurs");
  var h='<h2>Fournisseurs</h2><p class="mu">Qui a réellement fait chaque travail, combien de fois, en combien de temps. Le journal commence à la première utilisation après la mise à jour.</p>';
  if(r.error){z.innerHTML=h+'<p class="mu">Indisponible : '+esc(/admin_fournisseurs/.test(r.error.message)?"exécute d'abord le fichier fournisseurs.sql dans Supabase.":r.error.message)+'</p>';return}
+ var pr=null,cr=0;
+ try{var q=await sb.functions.invoke("swift-processor",{body:{action:"photoroom_solde"}});pr=q.data||null;}catch(e){}
+ try{var uu=await sb.rpc("admin_ia_usage");cr=(uu.data&&uu.data.credits_clients)||0;}catch(e){}
+ var need=Math.ceil(cr/2),stk="";
+ if(pr&&pr.ok&&pr.disponibles!=null){var low=pr.disponibles<Math.max(50,Math.ceil(need*1.2));stk='<div class="cd" style="flex-wrap:wrap;'+(low?'border-color:#f59e0b':'')+'"><span style="flex:1">Stock PhotoRoom : <b style="font-size:20px">'+pr.disponibles+'</b> image(s)'+(pr.inclus?' sur '+pr.inclus:'')+(pr.plan?' · offre « '+esc(pr.plan)+' »':'')+'<br><span class="mu">Crédits clients vendus et pas encore utilisés : '+cr+' (jusqu\'à '+need+' portraits studio à fournir).</span>'+(low?'<br><span style="color:#f59e0b">⚠ Stock PhotoRoom bas par rapport à ce que tu as vendu. Recharge ton compte PhotoRoom. En attendant, le Portrait studio continue avec ton serveur (plus lent, sans coût).</span>':'<br><span class="mu">Stock suffisant. Si PhotoRoom s\'épuise, ton serveur prend le relais automatiquement.</span>')+'</span></div>';}
+ else stk='<p class="mu">Stock PhotoRoom indisponible'+(pr&&pr.error==="cle_absente"?' : clé PhotoRoom absente dans Supabase.':(pr&&pr.error?' ('+esc(pr.error)+').':' : mets à jour la fonction swift-processor.'))+'</p>';
+ h+=stk;
  var L=r.data||[];
  if(!L.length){z.innerHTML=h+'<p class="mu">Aucune utilisation enregistrée pour le moment.</p>';return}
  var bgT=0,bgP=0,cost7=0;L.forEach(function(x){if(x.service==="bg"){bgT+=x.j7;if(x.fournisseur==="photoroom")bgP+=x.j7}if(x.fournisseur==="photoroom")cost7+=x.j7*12;else if(x.fournisseur==="gemini"){cost7+=x.j7*(KF[x.service]||0)}});

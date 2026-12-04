@@ -1,32 +1,46 @@
 // ===== BLOC SERVEUR : tout ce qui tourne sur TON serveur (Clouvider / RackNerd) =====
-// Secrets utilisés : DETOURAGE_URL, RELAY_KEY  (+ PHOTOROOM_API_KEY seulement en secours)
+// Secrets utilisés : DETOURAGE_URL, RELAY_KEY  (+ PHOTOROOM_API_KEY, premier choix du Portrait studio, secours ailleurs)
 // Service : bg (détourage de photo). Aucun nom de fournisseur n'est visible pour l'utilisateur.
 import { b64ToBytes, bytesToB64 } from "./commun.ts";
 
-export async function bg(p: any) {
+// premier : "serveur" = ton serveur d'abord (gratuit, lent), PhotoRoom en secours ; "photoroom" = l'inverse.
+// Si le premier choix échoue ou n'a plus de crédit, l'autre prend le relais : le client est servi quand même.
+export async function bg(p: any, premier: "serveur" | "photoroom" = "serveur") {
   const bytes = b64ToBytes(String(p.image || ""));
   if (bytes.length < 500 || bytes.length > 6_000_000) throw new Error("image_invalide");
   const url = Deno.env.get("DETOURAGE_URL"), rk = Deno.env.get("RELAY_KEY");
   const prk = Deno.env.get("PHOTOROOM_API_KEY");
-  if (url && rk) {
+
+  const viaServeur = async (ms: number) => {
+    const r = await fetch(url!, {
+      method: "POST",
+      headers: { "x-relay-key": rk!, "Content-Type": "application/octet-stream" },
+      body: bytes,
+      signal: AbortSignal.timeout(ms),
+    });
+    if (!r.ok) throw new Error("detourage_" + r.status);
+    return { image: bytesToB64(new Uint8Array(await r.arrayBuffer())), mime: "image/png", fournisseur: "serveur" };
+  };
+  const viaPhotoroom = async (ms: number) => {
+    const fd = new FormData();
+    fd.append("image_file", new Blob([bytes], { type: "image/jpeg" }), "photo.jpg");
+    fd.append("format", "png");
+    const r = await fetch("https://sdk.photoroom.com/v1/segment", { method: "POST", headers: { "x-api-key": prk! }, body: fd, signal: AbortSignal.timeout(ms) });
+    if (!r.ok) throw new Error("fournisseur_image_" + r.status);
+    return { image: bytesToB64(new Uint8Array(await r.arrayBuffer())), mime: "image/png", fournisseur: "photoroom" };
+  };
+
+  const ordre: string[] = [];
+  const S = !!(url && rk), P = !!prk;
+  if (premier === "photoroom") { if (P) ordre.push("p"); if (S) ordre.push("s"); }
+  else { if (S) ordre.push("s"); if (P) ordre.push("p"); }
+  let derniere: unknown = new Error("fournisseur_non_configure");
+  for (let i = 0; i < ordre.length; i++) {
+    const second = i > 0;
     try {
-      const r = await fetch(url, {
-        method: "POST",
-        headers: { "x-relay-key": rk, "Content-Type": "application/octet-stream" },
-        body: bytes,
-        signal: AbortSignal.timeout(110_000),
-      });
-      if (r.ok) return { image: bytesToB64(new Uint8Array(await r.arrayBuffer())), mime: "image/png", fournisseur: "serveur" };
-      if (!prk) throw new Error("detourage_" + r.status);
-    } catch (e) {
-      if (!prk) throw e;
-    }
+      const out = ordre[i] === "p" ? await viaPhotoroom(second ? 40_000 : 25_000) : await viaServeur(second ? 95_000 : 105_000);
+      return second ? { ...out, secours: true } : out;
+    } catch (e) { derniere = e; }
   }
-  if (!prk) throw new Error("fournisseur_non_configure");
-  const fd = new FormData();
-  fd.append("image_file", new Blob([bytes], { type: "image/jpeg" }), "photo.jpg");
-  fd.append("format", "png");
-  const r = await fetch("https://sdk.photoroom.com/v1/segment", { method: "POST", headers: { "x-api-key": prk }, body: fd });
-  if (!r.ok) throw new Error("fournisseur_image_" + r.status);
-  return { image: bytesToB64(new Uint8Array(await r.arrayBuffer())), mime: "image/png", fournisseur: "photoroom", secours: !!(url && rk) };
+  throw derniere;
 }
