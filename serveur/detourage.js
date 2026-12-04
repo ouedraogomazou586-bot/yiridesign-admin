@@ -71,7 +71,7 @@ async function cutout(buf, portrait, masque) {
   const couv = somme / (255 * N);
   console.log("masque " + (portrait ? "portrait" : "précis") + " couverture=" + couv.toFixed(3));
   if (!(couv > 0.03)) throw new Error("masque_vide");
-  const mask = await sharp(m, { raw: { width: PW, height: PH, channels: 1 } }).resize(W, H, { fit: "fill", kernel: "lanczos3" }).raw().toBuffer();
+  const mask = await sharp(m, { raw: { width: PW, height: PH, channels: 1 } }).resize(W, H, { fit: "fill", kernel: "lanczos3" }).extractChannel(0).raw().toBuffer();
   // « masque seul » : on renvoie juste le masque gris (≈ 30 à 80 Ko au lieu de 2 à 3 Mo) ; le téléphone a déjà la photo
   if (masque) return sharp(mask, { raw: { width: W, height: H, channels: 1 } }).png({ compressionLevel: 9 }).toBuffer();
   const rgba = Buffer.alloc(W * H * 4);
