@@ -38,6 +38,9 @@ Deno.serve(async (req) => {
   const J = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
   try {
     const KEY = Deno.env.get("ALPHAPAY_SECRET_KEY"), URL_API = Deno.env.get("ALPHAPAY_API_URL");
+    // Mode de la clé (test ou réel) : seul le mot est renvoyé, jamais la clé
+    const b0 = await req.clone().json().catch(() => ({}));
+    if (b0?.action === "mode") return J({ ok: true, mode: !KEY ? "absente" : KEY.startsWith("sk_test_") ? "test" : KEY.startsWith("sk_live_") ? "reel" : "inconnu", url: !!URL_API && /^https:\/\//.test(URL_API) });
     if (!KEY || !URL_API) return J({ ok: false, error: "non_configure" }, 503);
     // Garde-fou : l'adresse doit être une adresse web (évite qu'une clé collée par erreur soit utilisée ou écrite dans le journal)
     if (!/^https:\/\/[a-z0-9.-]+\//i.test(URL_API) || /sk_(live|test)_/i.test(URL_API)) {
