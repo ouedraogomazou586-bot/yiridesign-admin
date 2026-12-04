@@ -62,6 +62,7 @@ async function cutout(buf, portrait) {
   const out = await s.run({ [s.inputNames[0]]: new ort.Tensor("float32", f, [1, 3, SZ, SZ]) });
   const o = out[s.outputNames[s.outputNames.length - 1]] || Object.values(out)[0];
   const v = o.data, m = Buffer.alloc(N);
+  if (portrait) { let mn = Infinity, mx = -Infinity, nan = 0; for (let i = 0; i < N; i++) { const t = v[i]; if (t !== t) nan++; else { if (t < mn) mn = t; if (t > mx) mx = t; } } console.log("sortie portrait type=" + (o.type || "?") + " min=" + mn + " max=" + mx + " nan=" + nan + " taille=" + N + "/" + v.length); }
   for (let i = 0; i < N; i++) { let t = v[i]; if (sig) t = 1 / (1 + Math.exp(-t)); m[i] = Math.max(0, Math.min(255, Math.round(t * 255))); }
   // contrôle : un masque vide ou illisible (NaN) ne doit jamais partir chez le client
   let somme = 0; for (let i = 0; i < N; i++) somme += m[i];
