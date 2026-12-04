@@ -10,7 +10,7 @@ async function payantAUnite(_p: any) { return {}; }   // services « app_… » 
 const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   text: gemini.text,     // Gemini
   voix: gemini.voix,     // Gemini
-  bg: serveur.bg,        // ton serveur (PhotoRoom en secours)
+  bg: serveur.bg,        // ton serveur seul (0 F), jamais PhotoRoom
   studio: (p) => serveur.bg(p, "photoroom_seul"), // Portrait studio : PhotoRoom uniquement (pas de secours serveur)
   fond: gemini.fond,     // Gemini
   logo: gemini.logo,     // Gemini

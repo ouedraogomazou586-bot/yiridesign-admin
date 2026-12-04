@@ -3,7 +3,7 @@
 // Service : bg (détourage de photo). Aucun nom de fournisseur n'est visible pour l'utilisateur.
 import { b64ToBytes, bytesToB64 } from "./commun.ts";
 
-// premier : "serveur" = ton serveur d'abord (gratuit, lent), PhotoRoom en secours ; "photoroom" = l'inverse.
+// premier : "serveur" = ton serveur SEUL (0 F) ; "photoroom" = PhotoRoom puis ton serveur ; "photoroom_seul" = PhotoRoom seul.
 // Si le premier choix échoue ou n'a plus de crédit, l'autre prend le relais : le client est servi quand même.
 export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_seul" = "serveur") {
   const portrait = p?.mode === "portrait"; // photo d'identité : modèle portrait rapide, TON serveur uniquement
@@ -34,7 +34,8 @@ export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_s
 
   const ordre: string[] = [];
   const seul = premier === "photoroom_seul"; // Portrait studio : PhotoRoom uniquement, ton serveur ne sait pas faire la lumière
-  const S = !!(url && rk) && !seul, P = !!prk && !portrait;
+  // v465 : plus de secours PhotoRoom pour le détourage normal (tu ne paies PhotoRoom que pour les services qui l'utilisent exprès)
+  const S = !!(url && rk) && !seul, P = !!prk && premier !== "serveur";
   if (premier !== "serveur") { if (P) ordre.push("p"); if (S) ordre.push("s"); }
   else { if (S) ordre.push("s"); if (P) ordre.push("p"); }
   let derniere: unknown = new Error("fournisseur_non_configure");
