@@ -103,7 +103,10 @@ Deno.serve(async (req) => {
           const nom = String(x?.network_name ?? x?.name ?? x?.network_label ?? code.replace(/_[a-z]{2}$/, "").replace(/_/g, " ")).slice(0, 40);
           (out[pc] ||= { pays: pc, nom: PAYS[pc][2], indicatif: PAYS[pc][0], chiffres: PAYS[pc][3], reseaux: [] }).reseaux.push({ code, nom, otp: py.otp_required === true, consigne: String(py.otp_instructions ?? "").slice(0, 400) });
         }
-        return J({ ok: true, pays: Object.values(out).sort((a, c) => (a.pays === "bf" ? -1 : c.pays === "bf" ? 1 : a.nom.localeCompare(c.nom))) });
+        // Le compte AlphaPay est-il passé en « frais déduits » (à la charge du marchand) ? Alors on peut utiliser LEUR page sans montrer de frais.
+        const pin = lst.filter((x) => PAYS[paysDe(String(x?.network_code ?? x?.network ?? "").toLowerCase())]).map((x) => JSON.stringify(x?.payin ?? x).toUpperCase());
+        const deduit = pin.length > 0 && pin.every((t) => t.includes("DEDUCT") && !t.includes("ADD_ON") && !t.includes("SURCHARGE"));
+        return J({ ok: true, deduit, pays: Object.values(out).sort((a, c) => (a.pays === "bf" ? -1 : c.pays === "bf" ? 1 : a.nom.localeCompare(c.nom))) });
       } catch (e) { console.error("reseaux_err " + masque(String((e as Error)?.message || e)).slice(0, 200)); return J({ ok: false, error: "reseaux_indisponibles" }, 502); }
     }
     // ===== v466 : PAGE DE PAIEMENT ALPHAPAY (le client choisit son pays puis son opérateur sur le site AlphaPay) =====
