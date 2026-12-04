@@ -15,12 +15,13 @@ export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_s
   const viaServeur = async (ms: number) => {
     const r = await fetch(url!, {
       method: "POST",
-      headers: { "x-relay-key": rk!, "Content-Type": "application/octet-stream", ...(portrait ? { "x-mode": "portrait" } : {}) },
+      headers: { "x-relay-key": rk!, "Content-Type": "application/octet-stream", ...(portrait ? { "x-mode": "portrait" } : {}), ...(portrait && p?.sortie === "masque" ? { "x-sortie": "masque" } : {}) },
       body: bytes,
       signal: AbortSignal.timeout(ms),
     });
     if (!r.ok) throw new Error("detourage_" + r.status);
-    return { image: bytesToB64(new Uint8Array(await r.arrayBuffer())), mime: "image/png", fournisseur: "serveur" };
+    const masque = r.headers.get("x-sortie") === "masque";
+    return { image: bytesToB64(new Uint8Array(await r.arrayBuffer())), mime: "image/png", fournisseur: "serveur", ...(masque ? { masque: true } : {}) };
   };
   const viaPhotoroom = async (ms: number) => {
     const fd = new FormData();

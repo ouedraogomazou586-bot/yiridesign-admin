@@ -47,7 +47,7 @@ async function sess2() {
 let chain = Promise.resolve(), waiting = 0;
 function queue(fn) { waiting++; const p = chain.then(fn, fn); chain = p.catch(() => {}); return p.finally(() => { waiting--; }); }
 
-async function cutout(buf, portrait) {
+async function cutout(buf, portrait, masque) {
   const img = sharp(buf, { failOn: "none" }).rotate(); // respecte l'orientation de la photo
   const meta = await img.metadata();
   let W = meta.width || 0, H = meta.height || 0;
@@ -70,6 +70,8 @@ async function cutout(buf, portrait) {
   console.log("masque " + (portrait ? "portrait" : "précis") + " couverture=" + couv.toFixed(3));
   if (!(couv > 0.03)) throw new Error("masque_vide");
   const mask = await sharp(m, { raw: { width: SZ, height: SZ, channels: 1 } }).resize(W, H, { fit: "fill", kernel: "lanczos3" }).raw().toBuffer();
+  // « masque seul » : on renvoie juste le masque gris (≈ 30 à 80 Ko au lieu de 2 à 3 Mo) ; le téléphone a déjà la photo
+  if (masque) return sharp(mask, { raw: { width: W, height: H, channels: 1 } }).png({ compressionLevel: 9 }).toBuffer();
   const rgba = Buffer.alloc(W * H * 4);
   for (let i = 0; i < W * H; i++) { rgba[i * 4] = rgb[i * 3]; rgba[i * 4 + 1] = rgb[i * 3 + 1]; rgba[i * 4 + 2] = rgb[i * 3 + 2]; rgba[i * 4 + 3] = mask[i]; }
   return sharp(rgba, { raw: { width: W, height: H, channels: 4 } }).png({ compressionLevel: 6 }).toBuffer();
@@ -91,8 +93,9 @@ http.createServer((req, res) => {
     const buf = Buffer.concat(parts); if (buf.length < 500) return send(res, 400, { erreur: "image_invalide" });
     const t0 = Date.now();
     const portrait = String(req.headers["x-mode"] || "") === "portrait" && haveModnet();
-    queue(() => Promise.race([cutout(buf, portrait), new Promise((_, r) => setTimeout(() => r(new Error("delai")), portrait ? 20000 : +process.env.DET_TIMEOUT || 110000))]))
-      .then((png) => { console.log("détourage ok" + (portrait ? " (portrait)" : ""), Date.now() - t0, "ms"); send(res, 200, png, "image/png"); })
+    const masque = String(req.headers["x-sortie"] || "") === "masque";
+    queue(() => Promise.race([cutout(buf, portrait, masque), new Promise((_, r) => setTimeout(() => r(new Error("delai")), portrait ? 20000 : +process.env.DET_TIMEOUT || 110000))]))
+      .then((png) => { console.log("détourage ok" + (portrait ? " (portrait)" : ""), Date.now() - t0, "ms"); if (masque) res.setHeader("x-sortie", "masque"); send(res, 200, png, "image/png"); })
       .catch((e) => { console.error("détourage erreur", e && e.message); send(res, 500, { erreur: "echec" }); });
   });
 }).listen(PORT, "127.0.0.1", () => console.log("détourage prêt sur 127.0.0.1:" + PORT + " (taille " + SIZE + ")"));
