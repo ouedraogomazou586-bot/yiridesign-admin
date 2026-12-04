@@ -16,7 +16,7 @@ export async function bg(p: any) {
         body: bytes,
         signal: AbortSignal.timeout(110_000),
       });
-      if (r.ok) return { image: bytesToB64(new Uint8Array(await r.arrayBuffer())), mime: "image/png" };
+      if (r.ok) return { image: bytesToB64(new Uint8Array(await r.arrayBuffer())), mime: "image/png", fournisseur: "serveur" };
       if (!prk) throw new Error("detourage_" + r.status);
     } catch (e) {
       if (!prk) throw e;
@@ -28,5 +28,5 @@ export async function bg(p: any) {
   fd.append("format", "png");
   const r = await fetch("https://sdk.photoroom.com/v1/segment", { method: "POST", headers: { "x-api-key": prk }, body: fd });
   if (!r.ok) throw new Error("fournisseur_image_" + r.status);
-  return { image: bytesToB64(new Uint8Array(await r.arrayBuffer())), mime: "image/png" };
+  return { image: bytesToB64(new Uint8Array(await r.arrayBuffer())), mime: "image/png", fournisseur: "photoroom", secours: !!(url && rk) };
 }

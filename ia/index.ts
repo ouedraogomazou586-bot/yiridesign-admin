@@ -38,10 +38,20 @@ export const handler = async (req: Request): Promise<Response> => {
   let sp: any;
   try { sp = await rpc("ia_spend", { p_device: device, p_kind: kind }); }
   catch (e) { return J({ ok: false, error: String((e as Error).message || e).slice(0, 60) }, 402); }
+  const t0 = Date.now();
+  // Journal des fournisseurs (n'empêche jamais le service de répondre)
+  const noter = async (prov: string, ok: boolean, secours: boolean) => {
+    try { await rpc("ia_prov_log", { p_service: kind, p_fournisseur: prov, p_ok: ok, p_ms: Date.now() - t0, p_secours: secours }); } catch (_) {}
+  };
   try {
-    const out = await svc(b.payload || {});
+    const out = await svc(b.payload || {}) as Record<string, unknown>;
+    const prov = String(out?.fournisseur || (kind.startsWith("app_") ? "interne" : "gemini"));
+    const secours = out?.secours === true;
+    delete out?.fournisseur; delete out?.secours;   // jamais visible côté utilisateur
+    await noter(prov, true, secours);
     return J({ ok: true, solde: sp.solde, cout: sp.cout, ...(out as object) });
   } catch (e) {
+    await noter("?", false, false);
     try { await rpc("ia_refund", { p_log: sp.log }); } catch (_) {}
     return J({ ok: false, error: String((e as Error).message || e).slice(0, 60), rembourse: true }, 502);
   }
