@@ -63,6 +63,11 @@ async function cutout(buf, portrait) {
   const o = out[s.outputNames[s.outputNames.length - 1]] || Object.values(out)[0];
   const v = o.data, m = Buffer.alloc(N);
   for (let i = 0; i < N; i++) { let t = v[i]; if (sig) t = 1 / (1 + Math.exp(-t)); m[i] = Math.max(0, Math.min(255, Math.round(t * 255))); }
+  // contrôle : un masque vide ou illisible (NaN) ne doit jamais partir chez le client
+  let somme = 0; for (let i = 0; i < N; i++) somme += m[i];
+  const couv = somme / (255 * N);
+  console.log("masque " + (portrait ? "portrait" : "précis") + " couverture=" + couv.toFixed(3));
+  if (!(couv > 0.03)) throw new Error("masque_vide");
   const mask = await sharp(m, { raw: { width: SZ, height: SZ, channels: 1 } }).resize(W, H, { fit: "fill", kernel: "lanczos3" }).raw().toBuffer();
   const rgba = Buffer.alloc(W * H * 4);
   for (let i = 0; i < W * H; i++) { rgba[i * 4] = rgb[i * 3]; rgba[i * 4 + 1] = rgb[i * 3 + 1]; rgba[i * 4 + 2] = rgb[i * 3 + 2]; rgba[i * 4 + 3] = mask[i]; }
