@@ -34,26 +34,36 @@ async function sess() {
   return SESS;
 }
 
+// MODNet (portrait, 512 px, ~7 Mo) : mode « portrait » pour les photos d'identité, environ 1 s au lieu de 60 s
+const MODNET = process.env.DET_MODNET || "/opt/yiri-detourage/modnet.onnx";
+let SESS2 = null;
+function haveModnet() { try { return fs.statSync(MODNET).size > 1_000_000; } catch (_) { return false; } }
+async function sess2() {
+  if (!SESS2) SESS2 = await ort.InferenceSession.create(MODNET, { executionProviders: ["cpu"], graphOptimizationLevel: "all", intraOpNumThreads: 1 });
+  return SESS2;
+}
+
 // file d'attente : une photo à la fois
 let chain = Promise.resolve(), waiting = 0;
 function queue(fn) { waiting++; const p = chain.then(fn, fn); chain = p.catch(() => {}); return p.finally(() => { waiting--; }); }
 
-async function cutout(buf) {
+async function cutout(buf, portrait) {
   const img = sharp(buf, { failOn: "none" }).rotate(); // respecte l'orientation de la photo
   const meta = await img.metadata();
   let W = meta.width || 0, H = meta.height || 0;
   if (!W || !H) throw new Error("image_illisible");
-  const k = Math.min(1, 1600 / Math.max(W, H)); W = Math.round(W * k); H = Math.round(H * k);
+  const k = Math.min(1, (portrait ? 1280 : 1600) / Math.max(W, H)); W = Math.round(W * k); H = Math.round(H * k);
   const rgb = await img.clone().resize(W, H).removeAlpha().raw().toBuffer();
-  const inp = await sharp(rgb, { raw: { width: W, height: H, channels: 3 } }).resize(SIZE, SIZE, { fit: "fill" }).raw().toBuffer();
-  const N = SIZE * SIZE, f = new Float32Array(3 * N);
-  for (let i = 0; i < N; i++) for (let c = 0; c < 3; c++) f[c * N + i] = (inp[i * 3 + c] / 255 - MEAN[c]) / STD[c];
-  const s = await sess();
-  const out = await s.run({ [s.inputNames[0]]: new ort.Tensor("float32", f, [1, 3, SIZE, SIZE]) });
+  const SZ = portrait ? 512 : SIZE, mean = portrait ? [0.5, 0.5, 0.5] : MEAN, std = portrait ? [0.5, 0.5, 0.5] : STD, sig = portrait ? false : SIGMOID;
+  const inp = await sharp(rgb, { raw: { width: W, height: H, channels: 3 } }).resize(SZ, SZ, { fit: "fill" }).raw().toBuffer();
+  const N = SZ * SZ, f = new Float32Array(3 * N);
+  for (let i = 0; i < N; i++) for (let c = 0; c < 3; c++) f[c * N + i] = (inp[i * 3 + c] / 255 - mean[c]) / std[c];
+  const s = portrait ? await sess2() : await sess();
+  const out = await s.run({ [s.inputNames[0]]: new ort.Tensor("float32", f, [1, 3, SZ, SZ]) });
   const o = out[s.outputNames[s.outputNames.length - 1]] || Object.values(out)[0];
   const v = o.data, m = Buffer.alloc(N);
-  for (let i = 0; i < N; i++) { let t = v[i]; if (SIGMOID) t = 1 / (1 + Math.exp(-t)); m[i] = Math.max(0, Math.min(255, Math.round(t * 255))); }
-  const mask = await sharp(m, { raw: { width: SIZE, height: SIZE, channels: 1 } }).resize(W, H, { fit: "fill", kernel: "lanczos3" }).raw().toBuffer();
+  for (let i = 0; i < N; i++) { let t = v[i]; if (sig) t = 1 / (1 + Math.exp(-t)); m[i] = Math.max(0, Math.min(255, Math.round(t * 255))); }
+  const mask = await sharp(m, { raw: { width: SZ, height: SZ, channels: 1 } }).resize(W, H, { fit: "fill", kernel: "lanczos3" }).raw().toBuffer();
   const rgba = Buffer.alloc(W * H * 4);
   for (let i = 0; i < W * H; i++) { rgba[i * 4] = rgb[i * 3]; rgba[i * 4 + 1] = rgb[i * 3 + 1]; rgba[i * 4 + 2] = rgb[i * 3 + 2]; rgba[i * 4 + 3] = mask[i]; }
   return sharp(rgba, { raw: { width: W, height: H, channels: 4 } }).png({ compressionLevel: 6 }).toBuffer();
@@ -64,7 +74,7 @@ function send(res, st, body, type) { res.writeHead(st, { "Content-Type": type ||
 
 http.createServer((req, res) => {
   const u = (req.url || "").split("?")[0];
-  if (req.method === "GET" && u === "/detourage/sante") return send(res, 200, { ok: true, attente: waiting, taille: SIZE });
+  if (req.method === "GET" && u === "/detourage/sante") return send(res, 200, { ok: true, attente: waiting, taille: SIZE, portrait: haveModnet() });
   if (req.method !== "POST" || u !== "/detourage") return send(res, 404, { erreur: "introuvable" });
   if (!same(req.headers["x-relay-key"] || "", KEY)) return send(res, 401, { erreur: "cle" });
   if (waiting >= 4) return send(res, 503, { erreur: "occupe" });
@@ -74,10 +84,12 @@ http.createServer((req, res) => {
     if (big) return;
     const buf = Buffer.concat(parts); if (buf.length < 500) return send(res, 400, { erreur: "image_invalide" });
     const t0 = Date.now();
-    queue(() => Promise.race([cutout(buf), new Promise((_, r) => setTimeout(() => r(new Error("delai")), +process.env.DET_TIMEOUT || 110000))]))
-      .then((png) => { console.log("détourage ok", Date.now() - t0, "ms"); send(res, 200, png, "image/png"); })
+    const portrait = String(req.headers["x-mode"] || "") === "portrait" && haveModnet();
+    queue(() => Promise.race([cutout(buf, portrait), new Promise((_, r) => setTimeout(() => r(new Error("delai")), portrait ? 20000 : +process.env.DET_TIMEOUT || 110000))]))
+      .then((png) => { console.log("détourage ok" + (portrait ? " (portrait)" : ""), Date.now() - t0, "ms"); send(res, 200, png, "image/png"); })
       .catch((e) => { console.error("détourage erreur", e && e.message); send(res, 500, { erreur: "echec" }); });
   });
 }).listen(PORT, "127.0.0.1", () => console.log("détourage prêt sur 127.0.0.1:" + PORT + " (taille " + SIZE + ")"));
 // le modèle est chargé dès le démarrage, pour que la 1re photo ne soit pas plus lente
+if (haveModnet()) sess2().then(() => console.log("modèle portrait chargé")).catch((e) => console.error("modèle portrait non chargé :", e.message));
 sess().then(() => console.log("modèle chargé")).catch((e) => console.error("modèle non chargé :", e.message));
