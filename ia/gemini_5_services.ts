@@ -87,6 +87,8 @@ export async function retouche(p: any) {
 // ---------- Photo d'identité en costume (photo de la personne + photo de tenue en référence, facultative) ----------
 // Reçoit : image (la personne), ref (facultatif : seulement le vêtement, du cou vers le bas), tenue ("costume" ou "cravate"),
 // couleur (sans photo modèle) : marine, noir, gris, bleu ou beige.
+// fond (facultatif) : couleur "#rrggbb" choisie dans l'application ; l'IA remplace aussi le fond par cette couleur unie.
+// garder (facultatif, avec fond) : photo d'identité Yiri Assist sans changement de tenue (seulement le fond).
 // Le visage, la tête et le cou doivent rester identiques : l'application les remet de toute façon par-dessus.
 export async function costume(p: any) {
   const img = nettoyerImage(p.image);
@@ -94,11 +96,16 @@ export async function costume(p: any) {
   const cravate = String(p.tenue) === "cravate";
   const COUL: Record<string, string> = { marine: "dark navy", noir: "black", gris: "charcoal grey", bleu: "medium blue", beige: "light beige" };
   const coul = COUL[String(p.couleur)] || COUL.marine;
-  const garde = "Keep EXACTLY unchanged: the face, head, hair, ears, neck, skin tone, expression, head position and size, framing, and the plain background. " +
+  const hex = /^#[0-9a-fA-F]{6}$/.test(String(p.fond || "")) ? String(p.fond).toUpperCase() : "";
+  const fondTxt = hex ? "Replace the whole background with a plain, uniform, solid color background of exactly " + hex +
+    " (flat, evenly lit, no gradient, no shadow, no texture), with clean natural edges around the hair and shoulders. " : "";
+  const garde = fondTxt + "Keep EXACTLY unchanged: the face, head, hair, ears, neck, skin tone, expression, head position and size, framing" + (hex ? "" : ", and the plain background") + ". " +
     "Do not change or retouch the face in any way. The shoulders must stay natural, level and facing the camera. Passport-style frontal portrait. No text, no logo, no accessories.";
   const parts: unknown[] = [{ inlineData: { mimeType: "image/jpeg", data: img } }];
   let prompt: string;
-  if (ref) {
+  if (p.garder && hex) {
+    prompt = "This is a passport / ID photo of a person. " + fondTxt + "Keep the person's clothes exactly as they are. " + garde.slice(fondTxt.length);
+  } else if (ref) {
     parts.push({ inlineData: { mimeType: "image/jpeg", data: ref } });
     prompt = "The first image is the portrait of a person. The second image shows a garment used ONLY as a style reference. " +
       "Dress the person of the first image in the same kind of garment as in the second image (same cut, color, collar, shirt and tie if any). " +
@@ -111,7 +118,7 @@ export async function costume(p: any) {
   const j = await appeler(modeleImage(), { contents: [{ role: "user", parts }], generationConfig: { responseModalities: ["TEXT", "IMAGE"] } });
   const r = (j?.candidates?.[0]?.content?.parts || []).find((x: any) => x?.inlineData?.data);
   if (!r) throw new Error("image_vide");
-  return { image: r.inlineData.data, mime: r.inlineData.mimeType || "image/png" };
+  return { image: r.inlineData.data, mime: r.inlineData.mimeType || "image/png", fournisseur: "gemini" };
 }
 
 // ---------- Affiche ultra réaliste (Yiri Assist) ----------

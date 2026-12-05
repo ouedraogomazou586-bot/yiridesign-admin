@@ -31,7 +31,7 @@ function trouver(kind: string): ((p: any) => Promise<unknown>) | null {
 }
 
 // Services « payés une fois le résultat prêt » : on ne retire les crédits qu'après la réussite
-const APRES = new Set(["bg", "studio", "affiche_ia"]);
+const APRES = new Set(["bg", "studio", "affiche_ia", "costume"]);
 
 async function verifier(kind: string, device: string) {
   const cfg = await rpc("get_ia", {});
