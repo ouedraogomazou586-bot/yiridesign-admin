@@ -16,6 +16,7 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   logo: gemini.logo,     // Gemini
   retouche: gemini.retouche, // Gemini
   costume: gemini.costume, // Gemini (photo d'identité en costume)
+  affiche_ia: gemini.afficheIA, // Gemini (affiche ultra réaliste) : crédit retiré seulement si l'image est prête
   ocr: gemini.ocr,       // Gemini
   doc: gemini.doc,       // Gemini
   clip: clipSvc,
@@ -30,7 +31,7 @@ function trouver(kind: string): ((p: any) => Promise<unknown>) | null {
 }
 
 // Services « payés une fois le résultat prêt » : on ne retire les crédits qu'après la réussite
-const APRES = new Set(["bg", "studio"]);
+const APRES = new Set(["bg", "studio", "affiche_ia"]);
 
 async function verifier(kind: string, device: string) {
   const cfg = await rpc("get_ia", {});
@@ -84,7 +85,7 @@ export const handler = async (req: Request): Promise<Response> => {
     try { await verifier(kind, device); } catch (e) { return J({ ok: false, error: msg(e), debite: false }, 402); }
     let out: Record<string, unknown>;
     try { out = await svc(b.payload || {}) as Record<string, unknown>; }
-    catch (e) { await noter("?", false, false); return J({ ok: false, error: msg(e), debite: false }, 502); }
+    catch (e) { await noter(/fournisseur_(429|402|403)$/.test(msg(e)) ? "gemini_quota" : "?", false, false); return J({ ok: false, error: msg(e), debite: false }, 502); }
     let sp2: any;
     try { sp2 = await rpc("ia_spend", { p_device: device, p_kind: kind }); }
     catch (e) { return J({ ok: false, error: msg(e), debite: false }, 402); }   // pas de crédit retiré = pas de résultat livré
@@ -104,7 +105,7 @@ export const handler = async (req: Request): Promise<Response> => {
     await noter(prov, true, secours);
     return J({ ok: true, solde: sp.solde, cout: sp.cout, ...(out as object) });
   } catch (e) {
-    await noter("?", false, false);
+    await noter(/fournisseur_(429|402|403)$/.test(String((e as Error).message || e)) ? "gemini_quota" : "?", false, false);
     try { await rpc("ia_refund", { p_log: sp.log }); } catch (_) {}
     return J({ ok: false, error: String((e as Error).message || e).slice(0, 60), rembourse: true }, 502);
   }

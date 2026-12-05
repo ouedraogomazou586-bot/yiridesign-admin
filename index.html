@@ -126,7 +126,7 @@ function alertsBlock(al){
 }
 function controlBlock(al){
  if(!al)return "";
- var f=al.flags||{},m=al.message||{},h='<h2>Contrôle à distance</h2><p class="mu">Coupe une fonction qui pose problème : l\'application la désactive au prochain signal, sans nouvelle version.</p>';
+ window.ALCFG=al||{};var f=al.flags||{},m=al.message||{},h='<h2>Contrôle à distance</h2><p class="mu">Coupe une fonction qui pose problème : l\'application la désactive au prochain signal, sans nouvelle version.</p>';
  FLAGS.forEach(function(x){h+='<label class="chk" style="display:flex;gap:12px;align-items:center;justify-content:flex-start;margin:10px 0;text-align:left"><input type="checkbox" data-flag="'+x[0]+'"'+(x[2]?(f[x[0]]===true?' checked':''):(f[x[0]]===false?'':' checked'))+'> '+esc(x[1])+'</label>';});
  h+='<button id="fsave">Enregistrer les interrupteurs</button><h2>Message aux utilisateurs</h2><p class="mu">Affiché en haut de l\'accueil, avec une croix pour le fermer. Écris-le dans la langue de tes utilisateurs.</p><textarea id="mtxt" rows="3" maxlength="300" style="width:100%" placeholder="Ex. Nouvelle version disponible : mets à jour l\'application.">'+esc(m.texte||"")+'</textarea><label class="chk" style="display:flex;gap:12px;align-items:center;justify-content:flex-start;margin:10px 0;text-align:left"><input type="checkbox" id="mon"'+(m.actif?' checked':'')+'> Afficher ce message</label><button id="msave">Enregistrer le message</button>';
  return h;
@@ -259,7 +259,7 @@ async function vsmp(){
   }
   var keep=L.textContent;await vsmp();if($("vsl"))$("vsl").textContent=keep;};
 }
-var SVK=[["text","Texte automatique (CV, lettre, affiches…)",1],["voix","Voix off",2],["fond","Fond / décor par IA",0],["logo","Symbole de logo par IA",0],["ocr","Extraire le texte (scanner)",0],["doc","Photo → liste de prix / facture",1],["retouche","Retouche photo par IA",0],["costume","Photo d'identité en costume (IA)",2],["app_costume","Photo d'identité : costume de la photo (sans IA)",1],["bg","Détourage en ligne",0],["studio","Portrait studio simple (détourage + fonds) — aucun mode gratuit",2],["corr","Correction de documents — prix PAR PAGE (250 mots)",1],["style","Style professionnel — prix PAR PAGE (250 mots)",2],["corr_essai","Essai offert de correction (laisser 0 crédit)",0]],SVC=null;
+var SVK=[["text","Texte automatique (CV, lettre, affiches…)",1],["voix","Voix off",2],["fond","Fond / décor par IA",0],["logo","Symbole de logo par IA",0],["ocr","Extraire le texte (scanner)",0],["doc","Photo → liste de prix / facture",1],["retouche","Retouche photo par IA",0],["costume","Photo d'identité en costume (IA)",2],["app_costume","Photo d'identité : costume de la photo (sans IA)",1],["bg","Détourage en ligne",0],["studio","Portrait studio simple (détourage + fonds) — aucun mode gratuit",2],["affiche_ia","Affiche ultra réaliste Yiri Assist (1 affiche, coût Google ≈ 20 F)",4],["corr","Correction de documents — prix PAR PAGE (250 mots)",1],["style","Style professionnel — prix PAR PAGE (250 mots)",2],["corr_essai","Essai offert de correction (laisser 0 crédit)",0]],SVC=null;
 async function svcPrix(){
  var b=$("svp");if(!b)return;
  var r=await sb.rpc("admin_ia_get");
@@ -379,7 +379,7 @@ function ntfAdmin(){var b=$("ntfa");if(!b)return;
   $("nt_s").dataset.c="";$("nt_s").textContent="Envoyer à tous";$("nt_s").disabled=true;$("nt_m").textContent="Envoi…";
   try{var r=await sb.functions.invoke("push",{body:{action:"send",title:t,body:m,url:$("nt_u").value}});var d=r.data||{};$("nt_s").disabled=false;
    $("nt_m").textContent=d.ok?("✅ Envoyé à "+d.envoyes+" téléphone(s)"+(d.retires?" · "+d.retires+" abonnement(s) expiré(s) retiré(s)":"")+"."):("❌ "+(/refuse/.test(d.error||"")?"Compte non administrateur.":(d.error||(r.error&&r.error.message)||"Erreur")));}catch(x){$("nt_s").disabled=false;$("nt_m").textContent="❌ Erreur réseau."}};}
-var KN={text:"Texte auto",voix:"Voix off",bg:"Détourage de photo",studio:"Portrait studio",costume:"Costume (photo d'identité)",logo:"Logo",retouche:"Retouche",doc:"Lecture de liste",fond:"Fond d'affiche",ocr:"Lecture d'image",clip:"Clip"},KF={voix:2.8,text:0.5};
+var KN={text:"Texte auto",voix:"Voix off",bg:"Détourage de photo",studio:"Portrait studio",affiche_ia:"Affiche ultra réaliste",costume:"Costume (photo d'identité)",logo:"Logo",retouche:"Retouche",doc:"Lecture de liste",fond:"Fond d'affiche",ocr:"Lecture d'image",clip:"Clip"},KF={voix:2.8,text:0.5,affiche_ia:20,fond:20,logo:20,retouche:20,costume:20,ocr:1,doc:1};
 async function stock(a){
  var z=$("stk");if(!z)return;
  var u=(a||[]).filter(function(x){return !x.used_at}),g={};u.forEach(function(x){g[x.credits]=(g[x.credits]||0)+1});
@@ -394,7 +394,7 @@ async function stock(a){
  else h+='<p class="mu">Aucune utilisation pour le moment.</p>';
  h+='<p class="mu">Textes gratuits offerts : '+(d.essais_texte||0)+' au total.</p>';
  z.innerHTML=h;}
-var PN={serveur:"Ton serveur (détourage)",photoroom:"PhotoRoom (secours payant)",gemini:"Gemini (Google)",interne:"Interne (sans coût)","?":"Échecs"},PC={photoroom:12,gemini:null};
+var PN={gemini_quota:"Gemini : crédit épuisé ou quota",serveur:"Ton serveur (détourage)",photoroom:"PhotoRoom (secours payant)",gemini:"Gemini (Google)",interne:"Interne (sans coût)","?":"Échecs"},PC={photoroom:12,gemini:null};
 async function prov(){
  var z=$("prv");if(!z)return;
  var r=await sb.rpc("admin_fournisseurs");
@@ -409,14 +409,25 @@ async function prov(){
  h+=stk;
  try{var am=await sb.functions.invoke("alphapay-page",{body:{action:"mode"}});var md=am.data&&am.data.mode;h+='<p class="mu">Paiement AlphaPay : '+(md==="test"?'<b>mode TEST</b> (aucun vrai argent)':md==="reel"?'<b style="color:#16a34a">mode RÉEL</b> (vrais paiements)':md==="absente"?'<b style="color:#f59e0b">clé absente</b>':'<b style="color:#f59e0b">mode inconnu</b> : mets à jour la fonction alphapay-page')+'</p>';}catch(e){}
  var L=r.data||[];
- if(!L.length){z.innerHTML=h+'<p class="mu">Aucune utilisation enregistrée pour le moment.</p>';return}
+ /* v482 : stock de crédit Gemini (estimation) + alerte si Google refuse (crédit épuisé ou quota) */
+ var gb=(window.ALCFG&&ALCFG.gemini)||null;if(!gb){try{gb=JSON.parse(localStorage.getItem("gemini_budget")||"null");}catch(e){}}
+ var gdep=0,gq=0,jours=gb&&gb.depuis?Math.max(0,(Date.now()-Date.parse(gb.depuis))/864e5):99;
+ L.forEach(function(x){if(x.fournisseur==="gemini")gdep+=(jours<=1?x.j1:jours<=7?x.j7:x.j30)*(KF[x.service]||0);if(x.fournisseur==="gemini_quota")gq+=x.echecs30||0;});
+ var gr=gb&&gb.montant?Math.round(gb.montant-gdep):null,glow=gr!=null&&(gr<=Math.max(500,gb.montant*0.2));
+ h+='<div class="cd" style="flex-wrap:wrap;'+(gq||glow?'border-color:'+(gq?'#ef4444':'#f59e0b'):'')+'"><span style="flex:1">Stock Gemini (Google) : '+(gr==null?'<b>non renseigné</b>':'<b style="font-size:20px">'+gr+' F</b> restants (estimation)')+
+  '<br><span class="mu">Dépense Gemini estimée'+(gb&&gb.depuis?' depuis le '+esc(gb.depuis):' sur 30 jours')+' : '+Math.round(gdep)+' F (affiche ultra réaliste ≈ 20 F l\'une).</span>'+
+  (gq?'<br><span style="color:#ef4444">⛔ Google a refusé '+gq+' demande(s) ces 30 derniers jours (crédit épuisé ou quota atteint). Recharge ton compte Google Cloud / AI Studio. Les clients ne sont pas débités.</span>':glow?'<br><span style="color:#f59e0b">⚠ Stock Gemini bientôt à plat : recharge ton compte Google.</span>':'')+
+  '<br><span class="mu">Montant chargé chez Google (F) :</span> <input type="number" id="gb_m" value="'+(gb&&gb.montant||"")+'" style="width:110px"> <span class="mu">depuis le</span> <input type="date" id="gb_d" value="'+(gb&&gb.depuis||new Date().toISOString().slice(0,10))+'"> <button class="btn" id="gb_s" style="width:auto;padding:6px 12px">Enregistrer</button>'+
+  '<br><span class="mu">Google ne donne pas ton solde à l\'app : c\'est une estimation à partir de l\'utilisation. Vérifie le vrai solde dans ta console Google.</span></span></div>';
+ if(!L.length){z.innerHTML=h+'<p class="mu">Aucune utilisation enregistrée pour le moment.</p>';gbBind();return}
  var bgT=0,bgP=0,cost7=0;L.forEach(function(x){if(x.service==="bg"){bgT+=x.j7;if(x.fournisseur==="photoroom")bgP+=x.j7}if(x.fournisseur==="photoroom")cost7+=x.j7*12;else if(x.fournisseur==="gemini"){cost7+=x.j7*(KF[x.service]||0)}});
  var pc=bgT?Math.round(100*bgP/bgT):0,al=pc>20&&bgP>=3;
  h+='<div class="cd" style="flex-wrap:wrap;'+(al?'border-color:#f59e0b':'')+'"><span style="flex:1">Détourage Premium sur 7 jours : <b>'+bgT+'</b> au total, dont <b>'+bgP+'</b> par PhotoRoom ('+pc+' %)'+(al?'<br><span style="color:#f59e0b">⚠ Le secours PhotoRoom est souvent utilisé : ton serveur échoue ou est trop lent. Chaque image coûte environ 12 F.</span>':'<br><span class="mu">Voyant normal : ton serveur fait presque tout.</span>')+'</span></div>';
  h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><tr class="mu"><td>Service</td><td>Fournisseur</td><td>24 h</td><td>7 j</td><td>30 j</td><td>Échecs</td><td>Temps moyen</td></tr>';
  L.forEach(function(x){h+='<tr><td>'+esc(KN[x.service]||x.service)+'</td><td>'+esc(PN[x.fournisseur]||x.fournisseur)+(x.secours7>0?' <small style="color:#f59e0b">(secours : '+x.secours7+')</small>':'')+'</td><td>'+x.j1+'</td><td>'+x.j7+'</td><td>'+x.j30+'</td><td>'+(x.echecs30||0)+'</td><td>'+(x.ms?Math.round(x.ms/1000)+' s':'-')+'</td></tr>'});
  h+='</table></div><p class="mu">Coût estimé sur 7 jours (approximatif) : <b>'+Math.round(cost7)+' F</b> pour PhotoRoom et Gemini. Ton serveur est un coût fixe mensuel. Vérifie toujours les vraies factures.</p>';
- z.innerHTML=h;}
+ z.innerHTML=h;gbBind();}
+function gbBind(){var b=$("gb_s");if(!b)return;b.onclick=async function(){var v={montant:+($("gb_m").value||0),depuis:$("gb_d").value||new Date().toISOString().slice(0,10)};try{localStorage.setItem("gemini_budget",JSON.stringify(v));}catch(e){}window.ALCFG=window.ALCFG||{};ALCFG.gemini=v;try{await sb.rpc("admin_config_set",{p_key:"gemini",p_value:v});}catch(e){}prov();};}
 async function codes(){
  var r=await sb.rpc("admin_ia_codes");
  if(r.error){$("cs").innerHTML='<p class="mu">Liste non disponible : '+esc(r.error.message)+'</p>';return}

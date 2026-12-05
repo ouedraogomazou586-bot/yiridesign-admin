@@ -114,6 +114,67 @@ export async function costume(p: any) {
   return { image: r.inlineData.data, mime: r.inlineData.mimeType || "image/png" };
 }
 
+// ---------- Affiche ultra réaliste (Yiri Assist) ----------
+// Reçoit : type (mariage, anniversaire, bapteme, deces, fete, promo, religieux, diplome), style (voir STYLES),
+// photos (0 à 2 images base64 des personnes), format (portrait, carre, story),
+// textes (facultatif, option B : l'IA écrit aussi les textes) { titre, noms, date, lieu, message, contact }.
+// Mode normal (A) : l'IA crée seulement l'image, SANS AUCUN TEXTE ; l'application écrit les textes par-dessus (orthographe exacte).
+const TYPES: Record<string, string> = {
+  mariage: "a wedding celebration poster (couple, love, elegance)",
+  anniversaire: "a birthday celebration poster (joy, celebration)",
+  bapteme: "a baptism / naming ceremony poster (newborn, family, blessing)",
+  deces: "a respectful funeral / memorial tribute poster (dignity, peace, remembrance, calm and sober)",
+  fete: "a party / evening celebration poster (festive night, music, friends)",
+  promo: "a professional commercial advertising poster for a business or product",
+  religieux: "a religious event poster (spiritual, peaceful, uplifting)",
+  diplome: "a graduation / diploma celebration poster (pride, success, academic)",
+};
+const STYLES: Record<string, string> = {
+  dore: "luxurious gold and champagne tones, soft bokeh lights, refined and elegant",
+  faso: "West African elegance with Faso Dan Fani woven fabric patterns and warm Sahel colors",
+  wax: "vibrant African wax print patterns, bold joyful colors, modern African fashion",
+  royal: "royal and majestic atmosphere, deep burgundy and gold, grand interior with soft light",
+  floral: "romantic floral setting, roses and soft pastel flowers, gentle natural light",
+  moderne: "modern minimalist design, clean composition, soft gradient background, editorial look",
+  nuit: "elegant night scene with starry sky and warm string lights, magical mood",
+  nature: "outdoor setting in golden hour, garden or savanna landscape, warm sunlight",
+  studio: "professional photo studio portrait, perfect lighting, seamless backdrop, magazine quality",
+  fete: "festive celebration lights, confetti and balloons, dynamic and joyful",
+};
+const FORMATS: Record<string, [string, string]> = { portrait: ["4:5", "vertical portrait 4:5"], carre: ["1:1", "square 1:1"], story: ["9:16", "vertical 9:16"] };
+export async function afficheIA(p: any) {
+  const type = TYPES[String(p.type)] ? String(p.type) : "mariage";
+  const style = STYLES[String(p.style)] ? String(p.style) : "dore";
+  const fmt = FORMATS[String(p.format)] || FORMATS.portrait;
+  const photos = (Array.isArray(p.photos) ? p.photos : []).slice(0, 2).map(nettoyerImage);
+  const T = p.textes && typeof p.textes === "object" ? p.textes : null;
+  const parts: unknown[] = photos.map((d: string) => ({ inlineData: { mimeType: "image/jpeg", data: d } }));
+  const avecGens = photos.length > 0;
+  let prompt = `Create an ultra-realistic, high-end photographic ${TYPES[type]}. Style: ${STYLES[style]}. Format: ${fmt[1]}. ` +
+    (avecGens
+      ? `Feature the ${photos.length > 1 ? "people from the reference photos together" : "person (or people) from the reference photo"} as the main subject. ` +
+        `Keep their faces, skin tone, hair and identity EXACTLY as in the photos (no beautification that changes the face). Natural, flattering pose and lighting, realistic proportions. `
+      : `No identifiable real person; use decorative elements and objects that fit the occasion. `) +
+    `Professional color grading, sharp details, depth of field, premium print quality. `;
+  if (T) {
+    const q = (k: string, n: number) => net(T[k], n);
+    const lignes = [["Title", q("titre", 60)], ["Names", q("noms", 80)], ["Date", q("date", 60)], ["Place", q("lieu", 80)], ["Message", q("message", 140)], ["Contact", q("contact", 60)]].filter((x) => x[1]);
+    prompt += `Integrate this text on the poster with elegant, highly legible typography that matches the style. Spell every word EXACTLY as written, letter by letter, keep accents: ` +
+      lignes.map((x) => `${x[0]}: "${x[1]}"`).join("; ") + `. No other text, no watermark.`;
+  } else {
+    prompt += `Leave a calm, uncluttered area at the top and at the bottom of the image (about one quarter each) so text can be added later. ` +
+      `ABSOLUTELY NO text, NO letters, NO numbers, NO logos, NO watermark anywhere in the image.`;
+  }
+  parts.push({ text: prompt });
+  const corps = (cadre: boolean) => ({ contents: [{ role: "user", parts }], generationConfig: { responseModalities: ["TEXT", "IMAGE"], ...(cadre ? { imageConfig: { aspectRatio: fmt[0] } } : {}) } });
+  let j: any;
+  try { j = await appeler(modeleImage(), corps(true)); }
+  catch (e) { if (/_400$/.test(String((e as Error).message))) j = await appeler(modeleImage(), corps(false)); else throw e; }   // ancien modèle sans réglage de format
+  const r = (j?.candidates?.[0]?.content?.parts || []).find((x: any) => x?.inlineData?.data);
+  if (!r) throw new Error("image_vide");
+  return { image: r.inlineData.data, mime: r.inlineData.mimeType || "image/png", fournisseur: "gemini" };
+}
+
 // ---------- Lecture améliorée du texte d'une image ----------
 export async function ocr(p: any) {
   const img = nettoyerImage(p.image);
