@@ -44,7 +44,7 @@ details.dt{background:var(--card);border:1px solid var(--bd);border-radius:14px;
 <div id="us" class="hid"></div>
 <div id="fi" class="hid"></div>
 <div id="pr" class="hid"><div id="svp"></div><div id="prm"></div><div id="pk"></div><div id="ntfa"></div><div id="vsx"></div></div>
-<div id="cr" class="hid"><div id="stk"></div><div id="prv"></div><h2>Codes de recharge</h2>
+<div id="cr" class="hid"><div id="stk"></div><div id="prv"></div><div id="rmb"></div><h2>Codes de recharge</h2>
  <p class="mu">Crée des codes à vendre ou offrir au client. Chaque code donne des crédits IA.</p>
  <div id="cpk"></div><div class="two"><div><label class="mu">Nombre de codes</label><input id="cn" type="number" inputmode="numeric" min="1" max="200" value="1"></div>
  <div><label class="mu">Crédits par code</label><input id="cc" type="number" inputmode="numeric" min="1" value="20"></div></div>
@@ -399,6 +399,11 @@ async function stock(a){
  h+='<p class="mu">Textes gratuits offerts : '+(d.essais_texte||0)+' au total.</p>';
  z.innerHTML=h;}
 var PN={gemini_quota:"Gemini : crédit épuisé ou quota",serveur:"Ton serveur (détourage)",photoroom:"PhotoRoom (Portrait studio montage)",gemini:"Gemini (Google)",interne:"Interne (sans coût)","?":"Échecs"},PC={photoroom:12,gemini:null};
+async function rembAuto(){var z=$("rmb");if(!z)return;var r=await sb.rpc("admin_rembourses",{p_jours:30});
+ var h='<h2>Remboursements automatiques (30 jours)</h2><p class="mu">Crédits rendus tout seuls quand le résultat d\'un service payant n\'est pas arrivé sur le téléphone du client (coupure réseau, image illisible).</p>';
+ if(r.error){z.innerHTML=h+'<p class="mu">Indisponible : '+esc(/admin_rembourses/.test(r.error.message)?"exécute d'abord le fichier sql/remboursement_auto.sql dans Supabase.":r.error.message)+'</p>';return}
+ var L=r.data||[],M={reseau:"connexion coupée",reponse_coupee:"réponse incomplète",image_illisible:"image illisible"};
+ z.innerHTML=h+(L.length?'<p><b>'+L.length+'</b> remboursement(s)</p>'+L.slice(0,15).map(function(x){return '<div class="cd"><span style="flex:1">'+esc((typeof KN!=="undefined"&&KN[x.kind])||x.kind)+'<br><span class="mu">'+esc(M[x.motif]||x.motif||"")+'</span></span><span class="mu">'+esc(String(x.le||"").slice(0,16).replace("T"," "))+'</span></div>';}).join(""):'<p class="mu">Aucun remboursement automatique : tout est bien arrivé.</p>');}
 async function prov(){
  var z=$("prv");if(!z)return;
  var r=await sb.rpc("admin_fournisseurs");
@@ -435,7 +440,7 @@ function gbBind(){var b=$("gb_s");if(!b)return;b.onclick=async function(){var v=
 async function codes(){
  var r=await sb.rpc("admin_ia_codes");
  if(r.error){$("cs").innerHTML='<p class="mu">Liste non disponible : '+esc(r.error.message)+'</p>';return}
- var a=r.data||[];CODELIST=a;stock(a);prov();var u=a.filter(function(x){return !x.used_at}),us=a.filter(function(x){return x.used_at});
+ var a=r.data||[];CODELIST=a;stock(a);prov();rembAuto();var u=a.filter(function(x){return !x.used_at}),us=a.filter(function(x){return x.used_at});
  function row(x,used){return '<div class="cd"><label style="display:flex;gap:8px;align-items:center;flex:1"><input type="checkbox" class="cx" data-c="'+esc(x.code)+'"><span style="color:'+(used?'#f87171':'#4ade80')+'"><b style="font-size:18px">'+(used?'✖':'✔')+'</b> '+esc(x.code)+' · '+x.credits+' cr.'+(used?' · utilisé le '+esc(new Date(x.used_at).toLocaleString('fr-FR')):'')+'</span></label>'+(used?'':'<button class="sec" data-l="Copier" data-c="'+esc(x.code)+'">Copier</button>')+'</div>'}
  var nx=u.slice().sort(function(a,b){return String(a.created||"").localeCompare(String(b.created||""))})[0];
  $("cs").innerHTML=(nx?'<div class="cd" style="border-color:var(--ac);flex-wrap:wrap"><span style="flex:1"><span class="mu" style="display:block;font:600 12px system-ui">Prochain code à vendre</span><b style="font-size:20px">'+esc(nx.code)+'</b> · '+nx.credits+' cr.</span><button data-l="Copier" data-c="'+esc(nx.code)+'">Copier</button></div>':'')+'<p class="mu">'+u.length+' code(s) disponible(s) · '+us.length+' déjà utilisé(s)</p>'+(u.length?u.map(function(x){return row(x,0)}).join(""):'<p class="mu">Aucun code disponible.</p>')+(us.length?'<h3 style="margin:14px 0 6px;font-size:14px">Codes déjà utilisés</h3>'+us.map(function(x){return row(x,1)}).join(""):"")+(a.length?'<button class="sec" id="cdel" style="margin-top:12px;width:100%">Supprimer les codes cochés</button><p class="mu" id="cdm"></p>':"");

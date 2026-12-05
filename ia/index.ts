@@ -72,7 +72,17 @@ export const handler = async (req: Request): Promise<Response> => {
     if (!(await estAdmin(req))) return J({ ok: false, error: "refuse" }, 403);
     try { return J(await soldePhotoroom()); } catch (_) { return J({ ok: false, error: "reseau" }, 502); }
   }
-  const kind = String(b.kind || ""), device = String(b.device || "");
+  const device = String(b.device || "");
+  // Remboursement automatique : le client n'a pas reçu (ou pas pu afficher) le résultat d'un appel déjà débité.
+  // L'appel est retrouvé par son numéro aléatoire (rid), seulement pour le même téléphone, une seule fois, dans les 30 minutes.
+  const rid = /^[a-f0-9]{16,40}$/.test(String(b.rid || "")) ? String(b.rid) : "";
+  if (b.action === "rembourser") {
+    if (!rid || !device) return J({ ok: false, error: "rid" }, 400);
+    try { return J(await rpc("ia_rid_rembourser", { p_rid: rid, p_device: device, p_motif: String(b.motif || "").slice(0, 40) }) || { ok: false }); }
+    catch (_) { return J({ ok: false, error: "indisponible" }); }
+  }
+  const noterRid = async (log: unknown) => { if (rid && log != null) { try { await rpc("ia_rid_note", { p_rid: rid, p_device: device, p_kind: String(b.kind || ""), p_log: String(log) }); } catch (_) {} } };
+  const kind = String(b.kind || "");
   const svc = trouver(kind);
   if (!svc) return J({ ok: false, error: "service_inconnu" }, 400);
   const msg = (e: unknown) => String((e as Error).message || e).slice(0, 60);
@@ -93,6 +103,7 @@ export const handler = async (req: Request): Promise<Response> => {
     const prov2 = String(out?.fournisseur || "interne"), secours2 = out?.secours === true;
     delete out?.fournisseur; delete out?.secours;
     await noter(prov2, true, secours2);
+    await noterRid(sp2?.log);
     return J({ ok: true, solde: sp2.solde, cout: sp2.cout, ...(out as object) });
   }
   let sp: any;
@@ -104,6 +115,7 @@ export const handler = async (req: Request): Promise<Response> => {
     const secours = out?.secours === true;
     delete out?.fournisseur; delete out?.secours;   // jamais visible côté utilisateur
     await noter(prov, true, secours);
+    await noterRid(sp?.log);
     return J({ ok: true, solde: sp.solde, cout: sp.cout, ...(out as object) });
   } catch (e) {
     await noter(/fournisseur_(429|402|403)$/.test(String((e as Error).message || e)) ? "gemini_quota" : "?", false, false);
