@@ -182,6 +182,37 @@ export async function afficheIA(p: any) {
   return { image: r.inlineData.data, mime: r.inlineData.mimeType || "image/png", fournisseur: "gemini" };
 }
 
+// ---------- Portrait studio Yiri Assist : un vrai studio (lumière, ombre, matériel) ----------
+// Reçoit : image (la personne), ambiance (voir STUDIOS), format (portrait, carre, story).
+const STUDIOS: Record<string, string> = {
+  gris: "a classic professional photo studio with a seamless medium-grey paper backdrop, a large softbox key light at 45 degrees, a fill reflector and a subtle rim light, soft natural shadow behind the person",
+  blanc: "a bright high-key studio with a seamless white backdrop, even soft lighting from two large softboxes, a clean soft shadow on the floor",
+  noir: "a low-key dramatic studio with a black backdrop, a Rembrandt key light from a strip box, a strong rim light separating the hair and shoulders from the background, deep elegant shadows",
+  couleur: "a modern fashion studio with a colored seamless backdrop that harmonizes with the clothes, a beauty dish key light, a crisp soft shadow behind the person",
+  bureau: "a corporate headshot setup with a softly blurred modern office in the background, soft window-like key light, professional business portrait look",
+  plateau: "a real professional photo studio seen wide: visible softboxes on stands, a large umbrella light, a backdrop roll and a realistic studio floor around the person, behind-the-scenes photoshoot atmosphere",
+  dore: "a glamorous studio with warm golden lighting, amber gels, elegant out-of-focus bokeh lights in the background",
+  nature: "an outdoor professional portrait session at golden hour, the sun as a warm rim light, a reflector as fill, a soft green background with shallow depth of field",
+};
+export async function studioIA(p: any) {
+  const img = nettoyerImage(p.image);
+  const amb = STUDIOS[String(p.ambiance)] ? String(p.ambiance) : "gris";
+  const fmt = FORMATS[String(p.format)] || FORMATS.portrait;
+  const prompt = "Turn this photo into a high-end professional studio portrait, as if photographed with a full-frame camera and an 85mm lens. " +
+    "Setting: " + STUDIOS[amb] + ". " +
+    "Keep the person's face, identity, skin tone, hairstyle, expression, body shape and clothes EXACTLY the same; do not beautify or change any facial feature. " +
+    "Relight the person realistically so the light and shadows on the face, hair, clothes and body match the studio lights, with accurate skin texture, sharp eyes and professional color grading. " +
+    "Natural, flattering pose kept as in the photo. Format: " + fmt[1] + ". No text, no watermark, no logo.";
+  const parts: unknown[] = [{ inlineData: { mimeType: "image/jpeg", data: img } }, { text: prompt }];
+  const corps = (cadre: boolean) => ({ contents: [{ role: "user", parts }], generationConfig: { responseModalities: ["TEXT", "IMAGE"], ...(cadre ? { imageConfig: { aspectRatio: fmt[0] } } : {}) } });
+  let j: any;
+  try { j = await appeler(modeleImage(), corps(true)); }
+  catch (e) { if (/_400$/.test(String((e as Error).message))) j = await appeler(modeleImage(), corps(false)); else throw e; }
+  const r = (j?.candidates?.[0]?.content?.parts || []).find((x: any) => x?.inlineData?.data);
+  if (!r) throw new Error("image_vide");
+  return { image: r.inlineData.data, mime: r.inlineData.mimeType || "image/png", fournisseur: "gemini" };
+}
+
 // ---------- Lecture améliorée du texte d'une image ----------
 export async function ocr(p: any) {
   const img = nettoyerImage(p.image);
