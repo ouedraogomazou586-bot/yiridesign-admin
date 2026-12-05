@@ -11,6 +11,7 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   text: gemini.text,     // Gemini
   voix: gemini.voix,     // Gemini
   bg: serveur.bg,        // ton serveur seul (0 F), jamais PhotoRoom
+  pdf: serveur.pdf,      // Word / Excel / PowerPoint → PDF sur ton serveur (0 F) : crédit retiré seulement si le PDF est prêt
   scan: serveur.scan,    // scanner HD sur ton serveur (0 F) : crédit retiré seulement si la page est prête
   studio: (p) => serveur.bg(p, "photoroom_seul"), // Portrait studio : PhotoRoom uniquement (pas de secours serveur)
   fond: gemini.fond,     // Gemini
@@ -37,17 +38,17 @@ function trouver(kind: string): ((p: any) => Promise<unknown>) | null {
 }
 
 // Services « payés une fois le résultat prêt » : on ne retire les crédits qu'après la réussite
-const APRES = new Set(["bg", "studio", "studio_ia", "affiche_ia", "costume", "scan"]);
+const APRES = new Set(["bg", "studio", "studio_ia", "affiche_ia", "costume", "scan", "pdf"]);
 
 
 // Services offerts dans la version Play (avec publicité), et leur limite par jour et par appareil (réglable par les secrets PLAY_GRATUIT_SCAN, _OCR, _BG, _CORR)
 function kindGratuit(kind: string): string {
-  if (kind === "scan" || kind === "ocr" || kind === "bg") return kind;
+  if (kind === "scan" || kind === "ocr" || kind === "bg" || kind === "pdf") return kind;
   if (/^corr[1-4]$/.test(kind) || kind === "corr_essai") return "corr";
   return "";
 }
 function limiteJour(kg: string): number {
-  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20 };
+  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5 };
   const env = Number(Deno.env.get("PLAY_GRATUIT_" + kg.toUpperCase()) || (kg === "scan" ? Deno.env.get("SCAN_GRATUIT_JOUR") : "") || 0);
   return Math.max(1, Math.min(200, env > 0 ? env : defaut[kg] || 5));
 }

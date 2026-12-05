@@ -117,3 +117,22 @@ export async function corriger(p: any) {
   if (!j?.ok || !Array.isArray(j.c)) throw new Error("corr_vide");
   return { c: j.c, fournisseur: "serveur" };
 }
+
+// Word / Excel / PowerPoint → PDF (LibreOffice sur ton serveur, 0 F) : le crédit n'est retiré que si le PDF est prêt
+export async function pdf(p: any) {
+  const url = Deno.env.get("DETOURAGE_URL"), rk = Deno.env.get("RELAY_KEY");
+  if (!url || !rk) throw new Error("fournisseur_non_configure");
+  const f = String(p?.fichier || "").replace(/^data:[^,]+,/, "");
+  const n = b64ToBytes(f).length;
+  if (n < 100 || n > 5_500_000) throw new Error("fichier_invalide");
+  const ext = String(p?.ext || "").toLowerCase().replace(/[^a-z]/g, "").slice(0, 5);
+  const r = await fetch(url.replace(/\/+$/, "") + "/pdf", {
+    method: "POST", headers: { "x-relay-key": rk, "Content-Type": "application/json" },
+    body: JSON.stringify({ fichier: f, ext }), signal: AbortSignal.timeout(100_000),
+  });
+  if (r.status === 422) throw new Error("fichier_invalide");
+  if (!r.ok) throw new Error("pdf_" + r.status);
+  const j = await r.json();
+  if (!j?.ok || !j?.pdf) throw new Error("pdf_vide");
+  return { pdf: j.pdf, mime: "application/pdf", fournisseur: "serveur" };
+}

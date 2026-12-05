@@ -110,6 +110,7 @@ function send(res, st, body, type) { res.writeHead(st, { "Content-Type": type ||
 // scanner HD (bords, page propre, lecture du texte) : fichier à côté de celui-ci, facultatif
 let MATTING = null; try { MATTING = require("./matting.js"); } catch (e) { console.log("contours fins absents :", e.message); }
 let GRAM = null; try { GRAM = require("./grammaire.js"); } catch (e) { console.log("correcteur absent :", e.message); }
+let CONV = null; try { CONV = require("./convertir.js"); } catch (e) { console.log("conversion PDF absente :", e.message); }
 let SCANNER = null; try { SCANNER = require("./scanner.js"); } catch (e) { console.log("scanner HD absent :", e.code === "MODULE_NOT_FOUND" ? "scanner.js non installé" : e.message); }
 // masque du papier pour le scanner : le modèle « objet » (U²-Net) ; sans lui, les coins sont ceux de l'application
 async function maskPapier(jpeg) {
@@ -121,9 +122,26 @@ http.createServer((req, res) => {
   const u = (req.url || "").split("?")[0];
   if (req.method === "GET" && u === "/detourage/sante") {
     const base = { ok: true, attente: waiting, taille: SIZE, portrait: haveModnet(), objet: haveU2(), contours: !!MATTING };
-    const gram = GRAM ? GRAM.sante() : Promise.resolve(false);
-    if (!SCANNER) return gram.then((g) => send(res, 200, { ...base, scanner: false, grammaire: g }));
-    return Promise.all([SCANNER.sante(), gram]).then(([s, g]) => send(res, 200, { ...base, scanner: true, ocr: s.ocr, langues: s.langues, grammaire: g })).catch(() => send(res, 200, { ...base, scanner: true, ocr: false, grammaire: false }));
+    const non = Promise.resolve(false);
+    return Promise.all([GRAM ? GRAM.sante() : non, CONV ? CONV.sante() : non, SCANNER ? SCANNER.sante().catch(() => ({ ocr: false })) : non])
+      .then(([g, c, s]) => send(res, 200, { ...base, scanner: !!SCANNER, ...(s ? { ocr: s.ocr, langues: s.langues } : {}), grammaire: g, pdf: c }))
+      .catch(() => send(res, 200, base));
+  }
+  if (req.method === "POST" && u === "/detourage/pdf") {
+    if (!same(req.headers["x-relay-key"] || "", KEY)) return send(res, 401, { erreur: "cle" });
+    if (!CONV) return send(res, 501, { erreur: "absent" });
+    if (waiting >= 3) return send(res, 503, { erreur: "occupe" });
+    const ps = []; let nn = 0, tooBig = false;
+    req.on("data", (d) => { nn += d.length; if (nn > MAXB) { tooBig = true; req.destroy(); } else ps.push(d); });
+    req.on("end", () => {
+      if (tooBig) return;
+      let b; try { b = JSON.parse(Buffer.concat(ps).toString("utf8")); } catch (_) { return send(res, 400, { erreur: "json" }); }
+      const f = Buffer.from(String(b && b.fichier || ""), "base64"), t0 = Date.now();
+      queue(() => CONV.enPdf(f, b && b.ext, +process.env.PDF_TIMEOUT || 90000))
+        .then((pdf) => { console.log("pdf ok (" + (f.length >> 10) + " Ko → " + (pdf.length >> 10) + " Ko)", Date.now() - t0, "ms"); send(res, 200, { ok: true, pdf: pdf.toString("base64") }); })
+        .catch((e) => { console.error("pdf erreur", e && e.message); send(res, /fichier_invalide|format_non_gere/.test(e && e.message) ? 422 : 500, { erreur: String(e && e.message || "echec").slice(0, 30) }); });
+    });
+    return;
   }
   if (req.method === "POST" && (u === "/detourage/ocr" || u === "/detourage/corriger")) {
     if (!same(req.headers["x-relay-key"] || "", KEY)) return send(res, 401, { erreur: "cle" });
