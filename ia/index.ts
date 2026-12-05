@@ -92,6 +92,27 @@ export const handler = async (req: Request): Promise<Response> => {
   const noter = async (prov: string, ok: boolean, secours: boolean) => {
     try { await rpc("ia_prov_log", { p_service: kind, p_fournisseur: prov, p_ok: ok, p_ms: Date.now() - t0, p_secours: secours }); } catch (_) {}
   };
+  // Scanner HD gratuit (version Play) : N par jour et par appareil, aucun crédit retiré. Limite réglable par le secret SCAN_GRATUIT_JOUR.
+  if (kind === "scan" && b.payload?.play === true) {
+    const max = Math.max(1, Math.min(100, Number(Deno.env.get("SCAN_GRATUIT_JOUR") || 5)));
+    if (!device) return J({ ok: false, error: "service_non_disponible", debite: false }, 400);
+    try {
+      const cfg = await rpc("get_ia", {});
+      if (cfg?.actif !== true) return J({ ok: false, error: "ia_inactive", debite: false }, 402);
+      const st = await rpc("ia_gratuit", { p_device: device, p_kind: "scan", p_max: max, p_prendre: false });
+      if (!st?.ok) return J({ ok: false, error: "limite_du_jour", debite: false, reste: 0 }, 429);
+    } catch (e) { return J({ ok: false, error: "service_non_disponible", debite: false }, 503); }
+    const pl = { ...(b.payload || {}) }; delete pl.play;
+    let out: Record<string, unknown>;
+    try { out = await svc(pl) as Record<string, unknown>; }
+    catch (e) { await noter("?", false, false); return J({ ok: false, error: msg(e), debite: false }, 502); }
+    let pr: any = null;
+    try { pr = await rpc("ia_gratuit", { p_device: device, p_kind: "scan", p_max: max, p_prendre: true }); } catch (_) {}
+    if (pr && pr.ok === false) return J({ ok: false, error: "limite_du_jour", debite: false, reste: 0 }, 429);   // course entre deux appels : pas de résultat livré
+    delete out?.fournisseur; delete out?.secours;
+    await noter("serveur", true, false);
+    return J({ ok: true, gratuit: true, reste: pr?.reste ?? null, ...(out as object) });
+  }
   if (APRES.has(kind)) {
     // 1) vérifier le solde SANS rien retirer  2) faire le travail  3) retirer les crédits seulement si le résultat est prêt
     try { await verifier(kind, device); } catch (e) { return J({ ok: false, error: msg(e), debite: false }, 402); }
