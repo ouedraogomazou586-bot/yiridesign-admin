@@ -11,6 +11,7 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   text: gemini.text,     // Gemini
   voix: gemini.voix,     // Gemini
   bg: serveur.bg,        // ton serveur seul (0 F), jamais PhotoRoom
+  scan: serveur.scan,    // scanner HD sur ton serveur (0 F) : crédit retiré seulement si la page est prête
   studio: (p) => serveur.bg(p, "photoroom_seul"), // Portrait studio : PhotoRoom uniquement (pas de secours serveur)
   fond: gemini.fond,     // Gemini
   logo: gemini.logo,     // Gemini
@@ -32,7 +33,7 @@ function trouver(kind: string): ((p: any) => Promise<unknown>) | null {
 }
 
 // Services « payés une fois le résultat prêt » : on ne retire les crédits qu'après la réussite
-const APRES = new Set(["bg", "studio", "studio_ia", "affiche_ia", "costume"]);
+const APRES = new Set(["bg", "studio", "studio_ia", "affiche_ia", "costume", "scan"]);
 
 async function verifier(kind: string, device: string) {
   const cfg = await rpc("get_ia", {});

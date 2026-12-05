@@ -7,6 +7,7 @@
 #   bash modele.sh vite       -> traite la photo en 768 px au lieu de 1024 (environ 1,7 fois plus rapide, 1 cœur)
 #   bash modele.sh portrait   -> installe le modèle portrait (photos d'identité en ~1 s) à côté du modèle actuel
 #   bash modele.sh objet      -> installe le modèle objets / produits (U²-Net, ~176 Mo, quelques secondes) à côté des autres
+#   bash modele.sh scanner    -> installe le scanner HD (bords de la page, page propre, lecture du texte avec tesseract)
 #   bash modele.sh normal     -> revient au réglage d'origine (1 cœur, 1024 px)
 # Le modèle allégé n'est jamais supprimé : on peut basculer dans les deux sens.
 set -e
@@ -19,7 +20,7 @@ RAW=https://raw.githubusercontent.com/ouedraogomazou586-bot/yiridesign-admin/mai
 etat() {
   if [ -f "$DROP/modele.conf" ]; then echo "Modèle actif : COMPLET"; else echo "Modèle actif : ALLÉGÉ (lite)"; fi
   echo "--- mémoire ---"; free -h | sed -n 1,3p
-  echo "--- derniers détourages ---"; journalctl -u yiri-detourage -n 40 --no-pager 2>/dev/null | grep -E "détourage ok|erreur|modèle" | tail -8 || true
+  echo "--- derniers détourages ---"; journalctl -u yiri-detourage -n 40 --no-pager 2>/dev/null | grep -E "détourage ok|scanner ok|erreur|modèle" | tail -8 || true
   echo "--- santé ---"; curl -s http://127.0.0.1:8081/detourage/sante; echo
 }
 
@@ -91,8 +92,21 @@ case "$1" in
     chown yirirelais "$D/modnet.onnx" 2>/dev/null || true
     systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
     attendre || true; etat; curl -s http://127.0.0.1:8081/detourage/sante; echo; echo "Le mode portrait est actif si tu vois  \"portrait\":true  ci-dessus." ;;
+  scanner)
+    [ "$(id -u)" = 0 ] || { echo "À lancer en root."; exit 1; }
+    echo "Installation de la lecture du texte (tesseract, français + anglais + autres langues de l'application)…"
+    apt-get update -y >/dev/null 2>&1 || true
+    apt-get install -y tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng tesseract-ocr-ara tesseract-ocr-spa tesseract-ocr-por tesseract-ocr-deu tesseract-ocr-chi-sim || { echo "ERREUR : tesseract n'a pas pu s'installer."; exit 1; }
+    curl -fsSL "$RAW/detourage.js" -o "$D/detourage.js.new" && mv "$D/detourage.js.new" "$D/detourage.js"
+    curl -fsSL "$RAW/scanner.js" -o "$D/scanner.js.new" && mv "$D/scanner.js.new" "$D/scanner.js"
+    chown yirirelais "$D/detourage.js" "$D/scanner.js" 2>/dev/null || true
+    # le scanner utilise le modèle objets pour trouver les bords : on l'installe aussi s'il manque
+    if [ ! -s "$D/u2net.onnx" ] || [ "$(stat -c%s "$D/u2net.onnx")" -lt 170000000 ]; then echo "Le modèle objets manque : lance d'abord « bash modele.sh objet »."; fi
+    systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
+    attendre || true; etat; curl -s http://127.0.0.1:8081/detourage/sante; echo
+    echo "Le scanner HD est actif si tu vois  \"scanner\":true  et  \"ocr\":true  ci-dessus." ;;
   normal)
     rm -f "$DROP/vitesse.conf"; systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
     attendre || true; etat ;;
-  *) echo "Usage : bash modele.sh etat | complet | lite | rapide | vite | portrait | normal"; exit 1 ;;
+  *) echo "Usage : bash modele.sh etat | complet | lite | rapide | vite | portrait | objet | scanner | normal"; exit 1 ;;
 esac

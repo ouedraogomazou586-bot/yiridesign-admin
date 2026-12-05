@@ -43,7 +43,9 @@ EOF
 # mémoire de secours de 2 Go sur le disque (le serveur n'a que 1 Go de mémoire)
 if [ ! -f /swapfile ]; then fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab; fi
 sysctl -w vm.swappiness=30 >/dev/null; grep -q swappiness /etc/sysctl.conf || echo 'vm.swappiness=30' >> /etc/sysctl.conf
-mkdir -p /opt/yiri-detourage && cp detourage.js /opt/yiri-detourage/detourage.js
+mkdir -p /opt/yiri-detourage && cp detourage.js /opt/yiri-detourage/detourage.js && { [ -f scanner.js ] && cp scanner.js /opt/yiri-detourage/scanner.js || true; }
+# lecture du texte pour le scanner HD (facultative : sans elle, le scanner garde les bords et la page propre)
+apt-get install -y tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng tesseract-ocr-ara tesseract-ocr-spa tesseract-ocr-por tesseract-ocr-deu tesseract-ocr-chi-sim || echo "tesseract non installé : lance plus tard  bash modele.sh scanner"
 cd /opt/yiri-detourage
 [ -f package.json ] || echo '{"name":"yiri-detourage","private":true}' > package.json
 npm install --omit=dev --no-audit --no-fund --onnxruntime-node-install-cuda=skip onnxruntime-node@1.20.1 sharp@0.33.5

@@ -102,9 +102,44 @@ async function cutout(buf, mode, masque) {
 function same(a, b) { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); }
 function send(res, st, body, type) { res.writeHead(st, { "Content-Type": type || "application/json", "Cache-Control": "no-store" }); res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)); }
 
+// scanner HD (bords, page propre, lecture du texte) : fichier à côté de celui-ci, facultatif
+let SCANNER = null; try { SCANNER = require("./scanner.js"); } catch (e) { console.log("scanner HD absent :", e.code === "MODULE_NOT_FOUND" ? "scanner.js non installé" : e.message); }
+// masque du papier pour le scanner : le modèle « objet » (U²-Net) ; sans lui, les coins sont ceux de l'application
+async function maskPapier(jpeg) {
+  const png = await cutout(jpeg, "objet", true), r = await sharp(png).extractChannel(0).raw().toBuffer({ resolveWithObject: true });
+  return { data: r.data, w: r.info.width, h: r.info.height };
+}
+
 http.createServer((req, res) => {
   const u = (req.url || "").split("?")[0];
-  if (req.method === "GET" && u === "/detourage/sante") return send(res, 200, { ok: true, attente: waiting, taille: SIZE, portrait: haveModnet(), objet: haveU2() });
+  if (req.method === "GET" && u === "/detourage/sante") {
+    const base = { ok: true, attente: waiting, taille: SIZE, portrait: haveModnet(), objet: haveU2() };
+    if (!SCANNER) return send(res, 200, { ...base, scanner: false });
+    return SCANNER.sante().then((s) => send(res, 200, { ...base, scanner: true, ocr: s.ocr, langues: s.langues })).catch(() => send(res, 200, { ...base, scanner: true, ocr: false }));
+  }
+  if (req.method === "POST" && u === "/detourage/scan") {
+    if (!same(req.headers["x-relay-key"] || "", KEY)) return send(res, 401, { erreur: "cle" });
+    if (!SCANNER) return send(res, 501, { erreur: "scanner_absent" });
+    if (waiting >= 4) return send(res, 503, { erreur: "occupe" });
+    const ps = []; let nn = 0, tooBig = false;
+    req.on("data", (d) => { nn += d.length; if (nn > MAXB) { tooBig = true; req.destroy(); } else ps.push(d); });
+    req.on("end", () => {
+      if (tooBig) return;
+      let b; try { b = JSON.parse(Buffer.concat(ps).toString("utf8")); } catch (_) { return send(res, 400, { erreur: "json" }); }
+      const img = Buffer.from(String(b && b.image || ""), "base64"); if (img.length < 500) return send(res, 400, { erreur: "image_invalide" });
+      const q = Array.isArray(b.q) && b.q.length === 4 && b.q.every((p) => p && isFinite(p.x) && isFinite(p.y)) ? b.q.map((p) => ({ x: +p.x, y: +p.y })) : null;
+      const opt = { q, redetect: b.redetect === true, rendu: ["couleur", "gris", "nb"].includes(b.rendu) ? b.rendu : "couleur", lang: /^[a-z]{2}$/.test(String(b.lang || "")) ? String(b.lang) : "fr", ocr: b.ocr !== false };
+      const t0 = Date.now();
+      queue(() => Promise.race([SCANNER.scanPage(img, opt, haveU2() ? maskPapier : null), new Promise((_, r) => setTimeout(() => r(new Error("delai")), +process.env.SCAN_TIMEOUT || 90000))]))
+        .then((r) => {
+          console.log("scanner ok (bords " + r.bords + ", texte " + r.ocr + ", " + r.mots.length + " mots)", Date.now() - t0, "ms", JSON.stringify(r.ms));
+          const mots = r.mots.map((m) => ({ t: m.t, x: +m.x.toFixed(4), y: +m.y.toFixed(4), w: +m.w.toFixed(4), h: +m.h.toFixed(4), l: m.l }));
+          send(res, 200, { ok: true, q: r.q, bords: r.bords, w: r.w, h: r.h, image: r.jpeg.toString("base64"), mime: "image/jpeg", mots, texte: r.texte, ocr: r.ocr, rendu: r.rendu });
+        })
+        .catch((e) => { console.error("scanner erreur", e && e.message); send(res, 500, { erreur: "echec" }); });
+    });
+    return;
+  }
   if (req.method !== "POST" || u !== "/detourage") return send(res, 404, { erreur: "introuvable" });
   if (!same(req.headers["x-relay-key"] || "", KEY)) return send(res, 401, { erreur: "cle" });
   if (waiting >= 4) return send(res, 503, { erreur: "occupe" });

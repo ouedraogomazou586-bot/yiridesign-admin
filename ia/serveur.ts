@@ -1,6 +1,6 @@
 // ===== BLOC SERVEUR : tout ce qui tourne sur TON serveur (Clouvider / RackNerd) =====
 // Secrets utilisés : DETOURAGE_URL, RELAY_KEY  (+ PHOTOROOM_API_KEY, premier choix du Portrait studio, secours ailleurs)
-// Service : bg (détourage de photo). Aucun nom de fournisseur n'est visible pour l'utilisateur.
+// Services : bg (détourage de photo) et scan (scanner HD : bords, page propre, lecture du texte). Aucun nom de fournisseur n'est visible pour l'utilisateur.
 import { b64ToBytes, bytesToB64 } from "./commun.ts";
 
 // premier : "serveur" = ton serveur SEUL (0 F) ; "photoroom" = PhotoRoom puis ton serveur ; "photoroom_seul" = PhotoRoom seul.
@@ -49,4 +49,34 @@ export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_s
     } catch (e) { derniere = e; }
   }
   throw derniere;
+}
+
+
+// ===== Scanner HD : une page = une photo ; le serveur trouve les bords (ou garde ceux de l'application), redresse, nettoie et lit le texte =====
+// Réponse : image (JPEG de la page propre, base64), q (4 coins en 0..1 de la photo envoyée), bords ("serveur" | "app" | "aucun"), mots (texte avec position, en 0..1 de la page), texte
+export async function scan(p: any) {
+  const url = Deno.env.get("DETOURAGE_URL"), rk = Deno.env.get("RELAY_KEY");
+  if (!url || !rk) throw new Error("fournisseur_non_configure");
+  const img = String(p?.image || "").replace(/^data:[^,]+,/, "");
+  const n = b64ToBytes(img).length;
+  if (n < 500 || n > 6_000_000) throw new Error("image_invalide");
+  const num = (v: unknown) => typeof v === "number" && isFinite(v);
+  const q = Array.isArray(p?.q) && p.q.length === 4 && p.q.every((c: any) => c && num(c.x) && num(c.y)) ? p.q.map((c: any) => ({ x: c.x, y: c.y })) : undefined;
+  const body = {
+    image: img, q,
+    redetect: p?.redetect === true,
+    rendu: ["couleur", "gris", "nb"].includes(p?.rendu) ? p.rendu : "couleur",
+    lang: /^[a-z]{2}$/.test(String(p?.lang || "")) ? String(p.lang) : "fr",
+    ocr: p?.ocr !== false,
+  };
+  const r = await fetch(url.replace(/\/+$/, "") + "/scan", {
+    method: "POST",
+    headers: { "x-relay-key": rk, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(100_000),
+  });
+  if (!r.ok) throw new Error("scan_" + r.status);
+  const j = await r.json();
+  if (!j?.ok || !j?.image) throw new Error("scan_vide");
+  return { image: j.image, mime: "image/jpeg", q: j.q, bords: j.bords, w: j.w, h: j.h, mots: j.mots, texte: j.texte, ocr: j.ocr, rendu: j.rendu, fournisseur: "serveur" };
 }
