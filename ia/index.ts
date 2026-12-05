@@ -19,7 +19,7 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   costume: gemini.costume, // Gemini (photo d'identité en costume)
   studio_ia: gemini.studioIA, // Gemini (vrai portrait studio : lumière, ombre, matériel) : crédit retiré seulement si l'image est prête
   affiche_ia: gemini.afficheIA, // Gemini (affiche ultra réaliste) : crédit retiré seulement si l'image est prête
-  ocr: gemini.ocr,       // Gemini
+  ocr: async (p) => { if (p?.play !== true) return await gemini.ocr(p); try { return await serveur.ocr(p); } catch (_) { return await gemini.ocr(p); } }, // ton serveur d'abord (0 F), Gemini si la lecture est trop incertaine
   doc: gemini.doc,       // Gemini
   clip: clipSvc,
 };
@@ -28,12 +28,29 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
 function trouver(kind: string): ((p: any) => Promise<unknown>) | null {
   if (SERVICES[kind]) return SERVICES[kind];
   if (/^app_[a-z0-9_]{1,40}$/.test(kind)) return payantAUnite;
-  if (/^(corr|style)[1-4]$/.test(kind) || kind === "corr_essai") return (p) => gemini.corriger(p, kind);
+  if (/^(corr|style)[1-4]$/.test(kind) || kind === "corr_essai") {
+    // corrections de grammaire : LanguageTool sur ton serveur d'abord, Gemini en secours (et pour le style)
+    if (/^style/.test(kind)) return (p) => gemini.corriger(p, kind);
+    return async (p) => { if (p?.play !== true) return await gemini.corriger(p, kind); try { return await serveur.corriger(p); } catch (_) { return await gemini.corriger(p, kind); } };
+  }
   return null;
 }
 
 // Services « payés une fois le résultat prêt » : on ne retire les crédits qu'après la réussite
 const APRES = new Set(["bg", "studio", "studio_ia", "affiche_ia", "costume", "scan"]);
+
+
+// Services offerts dans la version Play (avec publicité), et leur limite par jour et par appareil (réglable par les secrets PLAY_GRATUIT_SCAN, _OCR, _BG, _CORR)
+function kindGratuit(kind: string): string {
+  if (kind === "scan" || kind === "ocr" || kind === "bg") return kind;
+  if (/^corr[1-4]$/.test(kind) || kind === "corr_essai") return "corr";
+  return "";
+}
+function limiteJour(kg: string): number {
+  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20 };
+  const env = Number(Deno.env.get("PLAY_GRATUIT_" + kg.toUpperCase()) || (kg === "scan" ? Deno.env.get("SCAN_GRATUIT_JOUR") : "") || 0);
+  return Math.max(1, Math.min(200, env > 0 ? env : defaut[kg] || 5));
+}
 
 async function verifier(kind: string, device: string) {
   const cfg = await rpc("get_ia", {});
@@ -92,25 +109,27 @@ export const handler = async (req: Request): Promise<Response> => {
   const noter = async (prov: string, ok: boolean, secours: boolean) => {
     try { await rpc("ia_prov_log", { p_service: kind, p_fournisseur: prov, p_ok: ok, p_ms: Date.now() - t0, p_secours: secours }); } catch (_) {}
   };
-  // Scanner HD gratuit (version Play) : N par jour et par appareil, aucun crédit retiré. Limite réglable par le secret SCAN_GRATUIT_JOUR.
-  if (kind === "scan" && b.payload?.play === true) {
-    const max = Math.max(1, Math.min(100, Number(Deno.env.get("SCAN_GRATUIT_JOUR") || 5)));
+  // Version Play : certains services sont gratuits (avec publicité côté application), N par jour et par appareil, aucun crédit retiré.
+  // Le drapeau « play » dans la demande active aussi les moteurs de ton serveur (lecture, correcteur, contours fins) ; sans lui, tout reste comme avant.
+  const kg = kindGratuit(kind);
+  if (kg && b.payload?.play === true) {
+    const max = limiteJour(kg);
     if (!device) return J({ ok: false, error: "service_non_disponible", debite: false }, 400);
     try {
       const cfg = await rpc("get_ia", {});
       if (cfg?.actif !== true) return J({ ok: false, error: "ia_inactive", debite: false }, 402);
-      const st = await rpc("ia_gratuit", { p_device: device, p_kind: "scan", p_max: max, p_prendre: false });
+      const st = await rpc("ia_gratuit", { p_device: device, p_kind: kg, p_max: max, p_prendre: false });
       if (!st?.ok) return J({ ok: false, error: "limite_du_jour", debite: false, reste: 0 }, 429);
-    } catch (e) { return J({ ok: false, error: "service_non_disponible", debite: false }, 503); }
-    const pl = { ...(b.payload || {}) }; delete pl.play;
+    } catch (_e) { return J({ ok: false, error: "service_non_disponible", debite: false }, 503); }
     let out: Record<string, unknown>;
-    try { out = await svc(pl) as Record<string, unknown>; }
+    try { out = await svc({ ...(b.payload || {}), play: true }) as Record<string, unknown>; }
     catch (e) { await noter("?", false, false); return J({ ok: false, error: msg(e), debite: false }, 502); }
     let pr: any = null;
-    try { pr = await rpc("ia_gratuit", { p_device: device, p_kind: "scan", p_max: max, p_prendre: true }); } catch (_) {}
+    try { pr = await rpc("ia_gratuit", { p_device: device, p_kind: kg, p_max: max, p_prendre: true }); } catch (_e) { /* compteur indisponible : le résultat est livré quand même */ }
     if (pr && pr.ok === false) return J({ ok: false, error: "limite_du_jour", debite: false, reste: 0 }, 429);   // course entre deux appels : pas de résultat livré
+    const prov = String(out?.fournisseur || "serveur"), secours = out?.secours === true;
     delete out?.fournisseur; delete out?.secours;
-    await noter("serveur", true, false);
+    await noter(prov, true, secours);
     return J({ ok: true, gratuit: true, reste: pr?.reste ?? null, ...(out as object) });
   }
   if (APRES.has(kind)) {

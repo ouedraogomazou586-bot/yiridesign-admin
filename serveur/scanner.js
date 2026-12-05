@@ -277,9 +277,9 @@ async function choixLangue(lang) {
   if (d.includes(l)) L.push(l); if (l !== "eng" && d.includes("eng")) L.push("eng"); if (!L.length && d.length) L.push(d[0]);
   return L.join("+");
 }
-function lire(pngPath, langue, ms) {
+function lire(pngPath, langue, ms, psm) {
   return new Promise((res, rej) => {
-    execFile(TESS, [pngPath, "stdout", "-l", langue, "--oem", "1", "--psm", "3", "--dpi", "250", "tsv"], { timeout: ms || 50000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, OMP_THREAD_LIMIT: "1" } }, (e, so) => e ? rej(e) : res(String(so)));
+    execFile(TESS, [pngPath, "stdout", "-l", langue, "--oem", "1", "--psm", String(psm || 3), "--dpi", "250", "tsv"], { timeout: ms || 50000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, OMP_THREAD_LIMIT: "1" } }, (e, so) => e ? rej(e) : res(String(so)));
   });
 }
 function parseTsv(t, w, h) {
@@ -295,6 +295,24 @@ function parseTsv(t, w, h) {
 function texteDe(mots) { // mots → texte, une ligne par ligne du document
   let cur = null, out = []; for (const m of mots) { if (m.l !== cur) { out.push([]); cur = m.l; } out[out.length - 1].push(m.t); }
   return out.map((a) => a.join(" ")).join("\n");
+}
+
+
+/* ---------------------------------------------------------------- lecture du texte d'une photo (service « ocr ») */
+async function lireTexte(buf, lang, ms) {
+  const langue = await choixLangue(lang); if (!langue) throw new Error("ocr_absent");
+  const m = await sharp(buf, { failOn: "none" }).rotate().metadata(); let W = m.width || 0, H = m.height || 0; if (!W || !H) throw new Error("image_illisible");
+  const k = Math.max(OCRSIDE, 1) / Math.max(W, H), s = Math.min(Math.max(k, 0.5), 2.5); // vise ~2000 px sur le grand côté (jamais plus de x2,5)
+  const ow = Math.round(W * s), oh = Math.round(H * s), f = path.join(TMP, "yiri-ocr-" + crypto.randomBytes(8).toString("hex") + ".png");
+  try {
+    await sharp(buf, { failOn: "none" }).rotate().resize(ow, oh, { kernel: "lanczos3" }).greyscale().normalise().sharpen({ sigma: 0.8 }).png({ compressionLevel: 1 }).toFile(f);
+    // deux lectures : « page » (bon ordre des lignes) et « texte épars » (photo penchée, affiche, étiquette) ; on garde la plus fournie
+    const poids = (m) => m.reduce((a, x) => a + x.t.length, 0), cf = (m) => m.length ? m.reduce((a, x) => a + x.c * Math.max(1, x.t.length), 0) / m.reduce((a, x) => a + Math.max(1, x.t.length), 0) : 0;
+    const A = parseTsv(await lire(f, langue, ms || 45000, 3), ow, oh);
+    const B = parseTsv(await lire(f, langue, ms || 45000, 11), ow, oh);
+    const mots = poids(B) > poids(A) * 1.25 ? B : A, conf = cf(mots);
+    return { texte: texteDe(mots), mots: mots.length, conf: Math.round(conf), mode: mots === B ? "epars" : "page" };
+  } finally { fs.unlink(f, () => {}); }
 }
 
 /* ---------------------------------------------------------------- tout ensemble */
@@ -349,4 +367,4 @@ async function scanPage(buf, opt, maskFn) {
 }
 function sante() { return langsDispo().then((l) => ({ ocr: l.length > 0, langues: l })); }
 
-module.exports = { scanPage, sante, quadFromMask, refineQuad, warp, nettoyer, orderQuad, parseTsv, aspectPage };
+module.exports = { lireTexte, scanPage, sante, quadFromMask, refineQuad, warp, nettoyer, orderQuad, parseTsv, aspectPage };

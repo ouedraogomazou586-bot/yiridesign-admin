@@ -17,7 +17,7 @@ export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_s
   const viaServeur = async (ms: number) => {
     const r = await fetch(url!, {
       method: "POST",
-      headers: { "x-relay-key": rk!, "Content-Type": "application/octet-stream", ...(xmode ? { "x-mode": xmode } : {}), ...(xmode && p?.sortie === "masque" ? { "x-sortie": "masque" } : {}) },
+      headers: { "x-relay-key": rk!, "Content-Type": "application/octet-stream", ...(xmode ? { "x-mode": xmode } : {}), ...(portrait && p?.play === true ? { "x-affiner": "1" } : {}), ...(xmode && p?.sortie === "masque" ? { "x-sortie": "masque" } : {}) },
       body: bytes,
       signal: AbortSignal.timeout(ms),
     });
@@ -79,4 +79,41 @@ export async function scan(p: any) {
   const j = await r.json();
   if (!j?.ok || !j?.image) throw new Error("scan_vide");
   return { image: j.image, mime: "image/jpeg", q: j.q, bords: j.bords, w: j.w, h: j.h, mots: j.mots, texte: j.texte, ocr: j.ocr, rendu: j.rendu, fournisseur: "serveur" };
+}
+
+// Lecture du texte d'une photo sur ton serveur (0 F). Si la lecture est trop incertaine (écriture à la main, photo floue),
+// on lève une erreur et le routeur bascule sur Gemini.
+export async function ocr(p: any) {
+  const url = Deno.env.get("DETOURAGE_URL"), rk = Deno.env.get("RELAY_KEY");
+  if (!url || !rk) throw new Error("fournisseur_non_configure");
+  const img = String(p?.image || "").replace(/^data:[^,]+,/, "");
+  const n = b64ToBytes(img).length;
+  if (n < 500 || n > 6_000_000) throw new Error("image_invalide");
+  const r = await fetch(url.replace(/\/+$/, "") + "/ocr", {
+    method: "POST", headers: { "x-relay-key": rk, "Content-Type": "application/json" },
+    body: JSON.stringify({ image: img, lang: /^[a-z]{2}$/.test(String(p?.lang || "")) ? String(p.lang) : "fr" }),
+    signal: AbortSignal.timeout(70_000),
+  });
+  if (!r.ok) throw new Error("ocr_" + r.status);
+  const j = await r.json();
+  const t = String(j?.texte || "");
+  if (!j?.ok || t.replace(/\s+/g, "").length < 2 || !(Number(j.conf) >= (j.mode === "epars" ? 90 : 70))) throw new Error("ocr_faible"); // photo penchée ou écriture douteuse : Gemini lit mieux
+  return { texte: t.slice(0, 20000), fournisseur: "serveur" };
+}
+
+// Correction (grammaire, accords, conjugaison, orthographe) par LanguageTool sur ton serveur. Le « style » reste sur Gemini.
+export async function corriger(p: any) {
+  const url = Deno.env.get("DETOURAGE_URL"), rk = Deno.env.get("RELAY_KEY");
+  if (!url || !rk) throw new Error("fournisseur_non_configure");
+  const texte = String(p?.texte || "").slice(0, 9000);
+  if (texte.trim().length < 5) throw new Error("texte_vide");
+  const r = await fetch(url.replace(/\/+$/, "") + "/corriger", {
+    method: "POST", headers: { "x-relay-key": rk, "Content-Type": "application/json" },
+    body: JSON.stringify({ texte, lang: /^[a-z]{2}$/.test(String(p?.lang || "")) ? String(p.lang) : "fr" }),
+    signal: AbortSignal.timeout(25_000),
+  });
+  if (!r.ok) throw new Error("corr_" + r.status);
+  const j = await r.json();
+  if (!j?.ok || !Array.isArray(j.c)) throw new Error("corr_vide");
+  return { c: j.c, fournisseur: "serveur" };
 }

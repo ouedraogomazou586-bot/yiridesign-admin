@@ -56,7 +56,7 @@ async function sess3() {
 let chain = Promise.resolve(), waiting = 0;
 function queue(fn) { waiting++; const p = chain.then(fn, fn); chain = p.catch(() => {}); return p.finally(() => { waiting--; }); }
 
-async function cutout(buf, mode, masque) {
+async function cutout(buf, mode, masque, affiner) {
   const portrait = mode === "portrait", objet = mode === "objet";
   const img = sharp(buf, { failOn: "none" }).rotate(); // respecte l'orientation de la photo
   const meta = await img.metadata();
@@ -92,10 +92,15 @@ async function cutout(buf, mode, masque) {
   let s2 = 0; for (let i = 0; i < W * H; i++) s2 += mask[i];
   const couv2 = s2 / (255 * W * H);
   if (!(couv2 > 0.03 && couv2 < 0.97) || Math.abs(couv2 - couv) > 0.08) { console.error("masque final incohérent", couv.toFixed(3), couv2.toFixed(3)); throw new Error("masque_incoherent"); }
+  // portrait : contours plus fins (filtre guidé sur la vraie photo) ; sans effet sur les autres modes
+  let mask2 = mask;
+  if (portrait && affiner && MATTING) { try { mask2 = MATTING.affinerMasque(rgb, W, H, mask); } catch (e) { console.error("contours fins ignorés :", e && e.message); mask2 = mask; } }
   // « masque seul » : on renvoie juste le masque gris (≈ 30 à 80 Ko au lieu de 2 à 3 Mo) ; le téléphone a déjà la photo
-  if (masque) return sharp(mask, { raw: { width: W, height: H, channels: 1 } }).png({ compressionLevel: 9 }).toBuffer();
+  if (masque) return sharp(mask2, { raw: { width: W, height: H, channels: 1 } }).png({ compressionLevel: 9 }).toBuffer();
+  let rgb2 = rgb;
+  if (portrait && affiner && MATTING && mask2 !== mask) { try { rgb2 = MATTING.decontaminer(rgb, W, H, mask2); } catch (e) { rgb2 = rgb; } }
   const rgba = Buffer.alloc(W * H * 4);
-  for (let i = 0; i < W * H; i++) { rgba[i * 4] = rgb[i * 3]; rgba[i * 4 + 1] = rgb[i * 3 + 1]; rgba[i * 4 + 2] = rgb[i * 3 + 2]; rgba[i * 4 + 3] = mask[i]; }
+  for (let i = 0; i < W * H; i++) { rgba[i * 4] = rgb2[i * 3]; rgba[i * 4 + 1] = rgb2[i * 3 + 1]; rgba[i * 4 + 2] = rgb2[i * 3 + 2]; rgba[i * 4 + 3] = mask2[i]; }
   return sharp(rgba, { raw: { width: W, height: H, channels: 4 } }).png({ compressionLevel: 6 }).toBuffer();
 }
 
@@ -103,6 +108,8 @@ function same(a, b) { const x = Buffer.from(String(a)), y = Buffer.from(String(b
 function send(res, st, body, type) { res.writeHead(st, { "Content-Type": type || "application/json", "Cache-Control": "no-store" }); res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)); }
 
 // scanner HD (bords, page propre, lecture du texte) : fichier à côté de celui-ci, facultatif
+let MATTING = null; try { MATTING = require("./matting.js"); } catch (e) { console.log("contours fins absents :", e.message); }
+let GRAM = null; try { GRAM = require("./grammaire.js"); } catch (e) { console.log("correcteur absent :", e.message); }
 let SCANNER = null; try { SCANNER = require("./scanner.js"); } catch (e) { console.log("scanner HD absent :", e.code === "MODULE_NOT_FOUND" ? "scanner.js non installé" : e.message); }
 // masque du papier pour le scanner : le modèle « objet » (U²-Net) ; sans lui, les coins sont ceux de l'application
 async function maskPapier(jpeg) {
@@ -113,9 +120,29 @@ async function maskPapier(jpeg) {
 http.createServer((req, res) => {
   const u = (req.url || "").split("?")[0];
   if (req.method === "GET" && u === "/detourage/sante") {
-    const base = { ok: true, attente: waiting, taille: SIZE, portrait: haveModnet(), objet: haveU2() };
-    if (!SCANNER) return send(res, 200, { ...base, scanner: false });
-    return SCANNER.sante().then((s) => send(res, 200, { ...base, scanner: true, ocr: s.ocr, langues: s.langues })).catch(() => send(res, 200, { ...base, scanner: true, ocr: false }));
+    const base = { ok: true, attente: waiting, taille: SIZE, portrait: haveModnet(), objet: haveU2(), contours: !!MATTING };
+    const gram = GRAM ? GRAM.sante() : Promise.resolve(false);
+    if (!SCANNER) return gram.then((g) => send(res, 200, { ...base, scanner: false, grammaire: g }));
+    return Promise.all([SCANNER.sante(), gram]).then(([s, g]) => send(res, 200, { ...base, scanner: true, ocr: s.ocr, langues: s.langues, grammaire: g })).catch(() => send(res, 200, { ...base, scanner: true, ocr: false, grammaire: false }));
+  }
+  if (req.method === "POST" && (u === "/detourage/ocr" || u === "/detourage/corriger")) {
+    if (!same(req.headers["x-relay-key"] || "", KEY)) return send(res, 401, { erreur: "cle" });
+    const ocr = u === "/detourage/ocr";
+    if (ocr ? !SCANNER : !GRAM) return send(res, 501, { erreur: "absent" });
+    if (waiting >= 4) return send(res, 503, { erreur: "occupe" });
+    const ps = []; let nn = 0, tooBig = false;
+    req.on("data", (d) => { nn += d.length; if (nn > MAXB) { tooBig = true; req.destroy(); } else ps.push(d); });
+    req.on("end", () => {
+      if (tooBig) return;
+      let b; try { b = JSON.parse(Buffer.concat(ps).toString("utf8")); } catch (_) { return send(res, 400, { erreur: "json" }); }
+      const lang = /^[a-z]{2}$/.test(String(b && b.lang || "")) ? String(b.lang) : "fr", t0 = Date.now();
+      if (!ocr) return GRAM.corriger(b && b.texte, lang).then((c) => { console.log("correction ok (" + c.length + ")", Date.now() - t0, "ms"); send(res, 200, { ok: true, c }); }).catch((e) => send(res, e && /langue_non_geree|texte_vide/.test(e.message) ? 422 : 502, { erreur: String(e && e.message || "echec").slice(0, 40) }));
+      const img = Buffer.from(String(b && b.image || ""), "base64"); if (img.length < 500) return send(res, 400, { erreur: "image_invalide" });
+      queue(() => Promise.race([SCANNER.lireTexte(img, lang), new Promise((_, r) => setTimeout(() => r(new Error("delai")), 60000))]))
+        .then((r) => { console.log("lecture ok (" + r.mots + " mots, confiance " + r.conf + ")", Date.now() - t0, "ms"); send(res, 200, { ok: true, texte: r.texte, mots: r.mots, conf: r.conf, mode: r.mode }); })
+        .catch((e) => { console.error("lecture erreur", e && e.message); send(res, 500, { erreur: "echec" }); });
+    });
+    return;
   }
   if (req.method === "POST" && u === "/detourage/scan") {
     if (!same(req.headers["x-relay-key"] || "", KEY)) return send(res, 401, { erreur: "cle" });
@@ -152,7 +179,7 @@ http.createServer((req, res) => {
     const xm = String(req.headers["x-mode"] || "");
     const mode = xm === "portrait" && haveModnet() ? "portrait" : xm === "objet" && haveU2() ? "objet" : "precis";
     const masque = String(req.headers["x-sortie"] || "") === "masque";
-    queue(() => Promise.race([cutout(buf, mode, masque), new Promise((_, r) => setTimeout(() => r(new Error("delai")), mode === "portrait" ? 20000 : mode === "objet" ? 30000 : +process.env.DET_TIMEOUT || 110000))]))
+    queue(() => Promise.race([cutout(buf, mode, masque, String(req.headers["x-affiner"] || "") === "1"), new Promise((_, r) => setTimeout(() => r(new Error("delai")), mode === "portrait" ? 20000 : mode === "objet" ? 30000 : +process.env.DET_TIMEOUT || 110000))]))
       .then((png) => { console.log("détourage ok (" + mode + ")", Date.now() - t0, "ms"); if (masque) res.setHeader("x-sortie", "masque"); send(res, 200, png, "image/png"); })
       .catch((e) => { console.error("détourage erreur", e && e.message); send(res, 500, { erreur: "echec" }); });
   });

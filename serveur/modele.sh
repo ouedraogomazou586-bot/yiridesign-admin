@@ -7,6 +7,7 @@
 #   bash modele.sh vite       -> traite la photo en 768 px au lieu de 1024 (environ 1,7 fois plus rapide, 1 cœur)
 #   bash modele.sh portrait   -> installe le modèle portrait (photos d'identité en ~1 s) à côté du modèle actuel
 #   bash modele.sh objet      -> installe le modèle objets / produits (U²-Net, ~176 Mo, quelques secondes) à côté des autres
+#   bash modele.sh ameliorer  -> met à jour la lecture du texte, les contours fins des portraits et installe le correcteur (LanguageTool)
 #   bash modele.sh scanner    -> installe le scanner HD (bords de la page, page propre, lecture du texte avec tesseract)
 #   bash modele.sh normal     -> revient au réglage d'origine (1 cœur, 1024 px)
 # Le modèle allégé n'est jamais supprimé : on peut basculer dans les deux sens.
@@ -105,8 +106,40 @@ case "$1" in
     systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
     attendre || true; etat; curl -s http://127.0.0.1:8081/detourage/sante; echo
     echo "Le scanner HD est actif si tu vois  \"scanner\":true  et  \"ocr\":true  ci-dessus." ;;
+  ameliorer)
+    [ "$(id -u)" = 0 ] || { echo "À lancer en root."; exit 1; }
+    echo "1/3 Mise à jour des programmes (lecture du texte, contours fins, correcteur)…"
+    for f in detourage.js scanner.js grammaire.js matting.js; do curl -fsSL "$RAW/$f" -o "$D/$f.new" && mv "$D/$f.new" "$D/$f" || { echo "ERREUR : $f non téléchargé."; exit 1; }; done
+    chown yirirelais "$D"/*.js 2>/dev/null || true
+    echo "2/3 Installation du correcteur LanguageTool (Java + environ 250 Mo, quelques minutes)…"
+    apt-get update -y >/dev/null 2>&1 || true
+    apt-get install -y default-jre-headless unzip curl || { echo "ERREUR : Java n'a pas pu s'installer."; exit 1; }
+    if ! ls /opt/LanguageTool-*/languagetool-server.jar >/dev/null 2>&1; then
+      curl -fL "https://languagetool.org/download/LanguageTool-stable.zip" -o /tmp/lt.zip || { echo "ERREUR : LanguageTool n'a pas pu être téléchargé."; exit 1; }
+      unzip -q -o /tmp/lt.zip -d /opt && rm -f /tmp/lt.zip
+    fi
+    LT=$(ls -d /opt/LanguageTool-*/ | head -1); LT=${LT%/}
+    U=yirirelais; id "$U" >/dev/null 2>&1 || U=root
+    cat > /etc/systemd/system/yiri-grammaire.service <<EOF
+[Unit]
+Description=Yiri correcteur LanguageTool (127.0.0.1:8010)
+After=network.target
+[Service]
+User=$U
+ExecStart=/usr/bin/java -Xmx900m -cp $LT/languagetool-server.jar org.languagetool.server.HTTPServer --port 8010
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload; systemctl enable --now yiri-grammaire; systemctl restart yiri-grammaire
+    echo "3/3 Redémarrage du détourage…"
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -s -m 5 -d "language=fr&text=Les enfants mange." http://127.0.0.1:8010/v2/check | grep -q matches && break; sleep 5; done
+    T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
+    attendre || true; etat; curl -s http://127.0.0.1:8081/detourage/sante; echo
+    echo "C'est bon si tu vois  \"contours\":true  et  \"grammaire\":true  ci-dessus." ;;
   normal)
     rm -f "$DROP/vitesse.conf"; systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
     attendre || true; etat ;;
-  *) echo "Usage : bash modele.sh etat | complet | lite | rapide | vite | portrait | objet | scanner | normal"; exit 1 ;;
+  *) echo "Usage : bash modele.sh etat | complet | lite | rapide | vite | portrait | objet | scanner | ameliorer | normal"; exit 1 ;;
 esac
