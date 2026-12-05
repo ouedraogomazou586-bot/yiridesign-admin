@@ -43,11 +43,21 @@ async function sess2() {
   return SESS2;
 }
 
+// U²-Net (objets et produits, 320 px, licence Apache 2.0) : mode « objet », quelques secondes au lieu d'une minute
+const U2NET = process.env.DET_U2NET || "/opt/yiri-detourage/u2net.onnx";
+let SESS3 = null;
+function haveU2() { try { return fs.statSync(U2NET).size > 100_000_000; } catch (_) { return false; } }
+async function sess3() {
+  if (!SESS3) SESS3 = await ort.InferenceSession.create(U2NET, { executionProviders: ["cpu"], graphOptimizationLevel: "all", intraOpNumThreads: Math.max(1, Math.min(2, +process.env.DET_THREADS || 1)) });
+  return SESS3;
+}
+
 // file d'attente : une photo à la fois
 let chain = Promise.resolve(), waiting = 0;
 function queue(fn) { waiting++; const p = chain.then(fn, fn); chain = p.catch(() => {}); return p.finally(() => { waiting--; }); }
 
-async function cutout(buf, portrait, masque) {
+async function cutout(buf, mode, masque) {
+  const portrait = mode === "portrait", objet = mode === "objet";
   const img = sharp(buf, { failOn: "none" }).rotate(); // respecte l'orientation de la photo
   const meta = await img.metadata();
   let W = meta.width || 0, H = meta.height || 0;
@@ -55,21 +65,26 @@ async function cutout(buf, portrait, masque) {
   const k = Math.min(1, (portrait ? 1280 : 1600) / Math.max(W, H)); W = Math.round(W * k); H = Math.round(H * k);
   const rgb = await img.clone().resize(W, H).removeAlpha().raw().toBuffer();
   // portrait : méthode officielle MODNet, côté court à 512 en gardant les proportions (multiples de 32)
-  const kk = 512 / Math.min(W, H), PW = portrait ? Math.max(32, Math.floor(W * kk / 32) * 32) : SIZE, PH = portrait ? Math.max(32, Math.floor(H * kk / 32) * 32) : SIZE;
-  const SZ = portrait ? 512 : SIZE, mean = portrait ? [0.5, 0.5, 0.5] : MEAN, std = portrait ? [0.5, 0.5, 0.5] : STD, sig = portrait ? false : SIGMOID;
+  const kk = 512 / Math.min(W, H);
+  const PW = portrait ? Math.max(32, Math.floor(W * kk / 32) * 32) : objet ? 320 : SIZE, PH = portrait ? Math.max(32, Math.floor(H * kk / 32) * 32) : objet ? 320 : SIZE;
+  const mean = portrait ? [0.5, 0.5, 0.5] : objet ? [0.485, 0.456, 0.406] : MEAN, std = portrait ? [0.5, 0.5, 0.5] : objet ? [0.229, 0.224, 0.225] : STD, sig = portrait || objet ? false : SIGMOID;
   const inp = await sharp(rgb, { raw: { width: W, height: H, channels: 3 } }).resize(PW, PH, { fit: "fill" }).raw().toBuffer();
   const N = PW * PH, f = new Float32Array(3 * N);
-  for (let i = 0; i < N; i++) for (let c = 0; c < 3; c++) f[c * N + i] = (inp[i * 3 + c] / 255 - mean[c]) / std[c];
-  const s = portrait ? await sess2() : await sess();
+  // U²-Net (méthode rembg) : l'image est d'abord divisée par sa valeur maximale
+  let mxp = 255; if (objet) { mxp = 1; for (let i = 0; i < inp.length; i++) if (inp[i] > mxp) mxp = inp[i]; }
+  for (let i = 0; i < N; i++) for (let c = 0; c < 3; c++) f[c * N + i] = (inp[i * 3 + c] / mxp - mean[c]) / std[c];
+  const s = portrait ? await sess2() : objet ? await sess3() : await sess();
   const out = await s.run({ [s.inputNames[0]]: new ort.Tensor("float32", f, [1, 3, PH, PW]) });
-  const o = out[s.outputNames[s.outputNames.length - 1]] || Object.values(out)[0];
+  // U²-Net : la 1re sortie est le masque final ; BiRefNet et MODNet : la dernière
+  const o = (objet ? out[s.outputNames[0]] : out[s.outputNames[s.outputNames.length - 1]]) || Object.values(out)[0];
   const v = o.data, m = Buffer.alloc(N);
+  if (objet) { let mn = Infinity, mx = -Infinity; for (let i = 0; i < N; i++) { const t = v[i]; if (t < mn) mn = t; if (t > mx) mx = t; } const d = mx - mn || 1; for (let i = 0; i < N; i++) v[i] = (v[i] - mn) / d; }
   if (portrait) { let mn = Infinity, mx = -Infinity, nan = 0; for (let i = 0; i < N; i++) { const t = v[i]; if (t !== t) nan++; else { if (t < mn) mn = t; if (t > mx) mx = t; } } console.log("sortie portrait type=" + (o.type || "?") + " min=" + mn + " max=" + mx + " nan=" + nan + " taille=" + N + "/" + v.length); }
   for (let i = 0; i < N; i++) { let t = v[i]; if (sig) t = 1 / (1 + Math.exp(-t)); m[i] = Math.max(0, Math.min(255, Math.round(t * 255))); }
   // contrôle : un masque vide ou illisible (NaN) ne doit jamais partir chez le client
   let somme = 0; for (let i = 0; i < N; i++) somme += m[i];
   const couv = somme / (255 * N);
-  console.log("masque " + (portrait ? "portrait" : "précis") + " couverture=" + couv.toFixed(3));
+  console.log("masque " + (portrait ? "portrait" : objet ? "objet" : "précis") + " couverture=" + couv.toFixed(3));
   if (!(couv > 0.03)) throw new Error("masque_vide");
   const mask = await sharp(m, { raw: { width: PW, height: PH, channels: 1 } }).resize(W, H, { fit: "fill", kernel: "lanczos3" }).extractChannel(0).raw().toBuffer();
   // contrôle final : le masque agrandi doit ressembler au masque du modèle (sinon le client paierait pour un résultat faux)
@@ -89,7 +104,7 @@ function send(res, st, body, type) { res.writeHead(st, { "Content-Type": type ||
 
 http.createServer((req, res) => {
   const u = (req.url || "").split("?")[0];
-  if (req.method === "GET" && u === "/detourage/sante") return send(res, 200, { ok: true, attente: waiting, taille: SIZE, portrait: haveModnet() });
+  if (req.method === "GET" && u === "/detourage/sante") return send(res, 200, { ok: true, attente: waiting, taille: SIZE, portrait: haveModnet(), objet: haveU2() });
   if (req.method !== "POST" || u !== "/detourage") return send(res, 404, { erreur: "introuvable" });
   if (!same(req.headers["x-relay-key"] || "", KEY)) return send(res, 401, { erreur: "cle" });
   if (waiting >= 4) return send(res, 503, { erreur: "occupe" });
@@ -99,13 +114,15 @@ http.createServer((req, res) => {
     if (big) return;
     const buf = Buffer.concat(parts); if (buf.length < 500) return send(res, 400, { erreur: "image_invalide" });
     const t0 = Date.now();
-    const portrait = String(req.headers["x-mode"] || "") === "portrait" && haveModnet();
+    const xm = String(req.headers["x-mode"] || "");
+    const mode = xm === "portrait" && haveModnet() ? "portrait" : xm === "objet" && haveU2() ? "objet" : "precis";
     const masque = String(req.headers["x-sortie"] || "") === "masque";
-    queue(() => Promise.race([cutout(buf, portrait, masque), new Promise((_, r) => setTimeout(() => r(new Error("delai")), portrait ? 20000 : +process.env.DET_TIMEOUT || 110000))]))
-      .then((png) => { console.log("détourage ok" + (portrait ? " (portrait)" : ""), Date.now() - t0, "ms"); if (masque) res.setHeader("x-sortie", "masque"); send(res, 200, png, "image/png"); })
+    queue(() => Promise.race([cutout(buf, mode, masque), new Promise((_, r) => setTimeout(() => r(new Error("delai")), mode === "portrait" ? 20000 : mode === "objet" ? 30000 : +process.env.DET_TIMEOUT || 110000))]))
+      .then((png) => { console.log("détourage ok (" + mode + ")", Date.now() - t0, "ms"); if (masque) res.setHeader("x-sortie", "masque"); send(res, 200, png, "image/png"); })
       .catch((e) => { console.error("détourage erreur", e && e.message); send(res, 500, { erreur: "echec" }); });
   });
 }).listen(PORT, "127.0.0.1", () => console.log("détourage prêt sur 127.0.0.1:" + PORT + " (taille " + SIZE + ")"));
 // le modèle est chargé dès le démarrage, pour que la 1re photo ne soit pas plus lente
 if (haveModnet()) sess2().then(() => console.log("modèle portrait chargé")).catch((e) => console.error("modèle portrait non chargé :", e.message));
+// modèle objet : chargé à la première photo de produit seulement (économise la mémoire du serveur)
 sess().then(() => console.log("modèle chargé")).catch((e) => console.error("modèle non chargé :", e.message));

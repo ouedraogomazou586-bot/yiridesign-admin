@@ -7,6 +7,8 @@ import { b64ToBytes, bytesToB64 } from "./commun.ts";
 // Si le premier choix échoue ou n'a plus de crédit, l'autre prend le relais : le client est servi quand même.
 export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_seul" = "serveur") {
   const portrait = p?.mode === "portrait"; // photo d'identité : modèle portrait rapide, TON serveur uniquement
+  const objet = p?.mode === "objet";       // produits et objets : modèle objet rapide (U²-Net), TON serveur
+  const xmode = portrait ? "portrait" : objet ? "objet" : "";
   const bytes = b64ToBytes(String(p.image || ""));
   if (bytes.length < 500 || bytes.length > 6_000_000) throw new Error("image_invalide");
   const url = Deno.env.get("DETOURAGE_URL"), rk = Deno.env.get("RELAY_KEY");
@@ -15,7 +17,7 @@ export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_s
   const viaServeur = async (ms: number) => {
     const r = await fetch(url!, {
       method: "POST",
-      headers: { "x-relay-key": rk!, "Content-Type": "application/octet-stream", ...(portrait ? { "x-mode": "portrait" } : {}), ...(portrait && p?.sortie === "masque" ? { "x-sortie": "masque" } : {}) },
+      headers: { "x-relay-key": rk!, "Content-Type": "application/octet-stream", ...(xmode ? { "x-mode": xmode } : {}), ...(xmode && p?.sortie === "masque" ? { "x-sortie": "masque" } : {}) },
       body: bytes,
       signal: AbortSignal.timeout(ms),
     });
@@ -42,7 +44,7 @@ export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_s
   for (let i = 0; i < ordre.length; i++) {
     const second = i > 0;
     try {
-      const out = ordre[i] === "p" ? await viaPhotoroom(second ? 40_000 : 25_000) : await viaServeur(portrait ? 30_000 : second ? 95_000 : 105_000);
+      const out = ordre[i] === "p" ? await viaPhotoroom(second ? 40_000 : 25_000) : await viaServeur(portrait ? 30_000 : objet ? 60_000 : second ? 95_000 : 105_000);
       return second ? { ...out, secours: true } : out;
     } catch (e) { derniere = e; }
   }

@@ -6,6 +6,7 @@
 #   bash modele.sh rapide     -> utilise les 2 cœurs du serveur (détourage Premium plus rapide)
 #   bash modele.sh vite       -> traite la photo en 768 px au lieu de 1024 (environ 1,7 fois plus rapide, 1 cœur)
 #   bash modele.sh portrait   -> installe le modèle portrait (photos d'identité en ~1 s) à côté du modèle actuel
+#   bash modele.sh objet      -> installe le modèle objets / produits (U²-Net, ~176 Mo, quelques secondes) à côté des autres
 #   bash modele.sh normal     -> revient au réglage d'origine (1 cœur, 1024 px)
 # Le modèle allégé n'est jamais supprimé : on peut basculer dans les deux sens.
 set -e
@@ -70,6 +71,18 @@ case "$1" in
     mkdir -p "$DROP"; printf '[Service]\nEnvironment=DET_THREADS=1\nEnvironment=DET_SIZE=768\n' > "$DROP/vitesse.conf"
     systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
     attendre || true; etat; echo "Fais maintenant 2 détourages Premium (un à la fois), puis : bash modele.sh etat  (regarde les temps)." ;;
+  objet)
+    [ "$(id -u)" = 0 ] || { echo "À lancer en root."; exit 1; }
+    AV=$(df -BM --output=avail "$D" | tail -1 | tr -dc 0-9); [ "${AV:-0}" -ge 600 ] || { echo "Pas assez de place disque (600 Mo nécessaires)."; exit 1; }
+    curl -fsSL "$RAW/detourage.js" -o "$D/detourage.js.new" && mv "$D/detourage.js.new" "$D/detourage.js"; chown yirirelais "$D/detourage.js" 2>/dev/null || true
+    if [ ! -s "$D/u2net.onnx" ] || [ "$(stat -c%s "$D/u2net.onnx")" -lt 170000000 ]; then
+      echo "Téléchargement du modèle objets (≈ 176 Mo)…"
+      curl -fL --retry 3 -o "$D/u2net.onnx.part" "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx" && mv "$D/u2net.onnx.part" "$D/u2net.onnx"
+    fi
+    [ "$(stat -c%s "$D/u2net.onnx")" -gt 170000000 ] || { echo "ERREUR : modèle objets incomplet, relance la commande."; rm -f "$D/u2net.onnx"; exit 1; }
+    chown yirirelais "$D/u2net.onnx" 2>/dev/null || true
+    systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
+    attendre || true; etat; curl -s http://127.0.0.1:8081/detourage/sante; echo; echo "Le mode objet est actif si tu vois  \"objet\":true  ci-dessus." ;;
   portrait)
     [ "$(id -u)" = 0 ] || { echo "À lancer en root."; exit 1; }
     curl -fsSL "$RAW/detourage.js" -o "$D/detourage.js.new" && mv "$D/detourage.js.new" "$D/detourage.js"; chown yirirelais "$D/detourage.js" 2>/dev/null || true
