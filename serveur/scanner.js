@@ -253,6 +253,15 @@ function etranger(R, ref) {
   if (cnt > n * 0.45) return null; // trop grand : probablement une page très colorée, on ne touche à rien
   return seen;
 }
+// taches claires sur le papier (gras, rousseur, jaunissement) : zones larges, chaudes, claires ; les traits d'écriture (fins) disparaissent à l'ouverture
+function masqueTaches(rgb, w, h, ref) {
+  const f = 4, P = petit(rgb, w, h, f, ref), { sw, sh } = P, n = sw * sh; let b = new Uint8Array(n);
+  for (let i = 0; i < n; i++) b[i] = P.lum[i] > 0.55 && P.sat[i] > 0.08 && P.warm[i] > 0.05 ? 1 : 0;
+  b = boxMax(boxMin(b, sw, sh, 2), sw, sh, 2); let a = new Float32Array(n), any = 0; for (let i = 0; i < n; i++) { a[i] = b[i]; any += b[i]; }
+  if (!any) return null;
+  for (let it = 0; it < 3; it++) { const o = new Float32Array(n); for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) { let s = 0, c = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { s += a[Math.min(sh - 1, Math.max(0, y + j)) * sw + Math.min(sw - 1, Math.max(0, x + i))]; c++; } o[y * sw + x] = s / c; } a = o; }
+  return { a, a2: a, sw, sh, f };
+}
 function nettoyer(rgb, w, h, rendu) {
   const N = w * h, R = [0, 1, 2].map((c) => grille(rgb, w, h, c)), gw = R[0].gw, gh = R[0].gh, n = gw * gh;
   // couleur du papier : moyenne des 35 % de cases les plus claires
@@ -263,7 +272,7 @@ function nettoyer(rgb, w, h, rendu) {
   // le fond (luminosité) ignore les cases étrangères ; la balance des blancs est la même partout (plus de taches de couleur)
   if (bad) for (let i = 0; i < n; i++) if (bad[i]) Y0.g[i] = refY;
   const FY = lisser(Y0, 1, 2, 2);
-  const M = masqueEtranger(rgb, w, h, ref);
+  const M = masqueEtranger(rgb, w, h, ref), ST = masqueTaches(rgb, w, h, ref);
   const Y = new Float32Array(N), C = Buffer.alloc(N * 3), hist = new Uint32Array(256);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const o = (y * w + x) * 3, i = y * w + x, bl = Math.max(70, bgAt(FY, x, y)), k = 255 / bl * 1.02;
@@ -273,6 +282,13 @@ function nettoyer(rgb, w, h, rendu) {
       if (al > 0.02) { const t = Math.min(1, al * 3); r += (255 - r) * t; g += (255 - g) * t; b += (255 - b) * t; }
       const a2 = alphaAt(M, x, y, 2); // halo autour de la main : ombre portée et tons clairs ramenés au blanc (l'encre sombre n'est pas touchée)
       if (a2 > 0.02) { const l = 0.299 * r + 0.587 * g + 0.114 * b, k = a2 * Math.min(1, Math.max(0, (l - 150) / 60)); r += (255 - r) * k; g += (255 - g) * k; b += (255 - b) * k; }
+    }
+    { // taches claires : la couleur est retirée partout (l'écriture garde sa forme) ; le papier est ramené au blanc seulement dans les vraies taches (zones larges, pas les traits fins)
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (l > 100 && mx > 0 && r >= b) {
+        const ds = Math.min(1, Math.max(0, ((mx - mn) / mx - 0.06) / 0.12)); if (ds > 0) { r += (l - r) * ds; g += (l - g) * ds; b += (l - b) * ds; }
+        if (ST && l > 190) { const al = alphaAt(ST, x, y); if (al > 0.02) { const t = Math.min(1, al * 1.5) * Math.min(1, (l - 190) / 30) * 0.9; r += (255 - r) * t; g += (255 - g) * t; b += (255 - b) * t; } }
+      }
     }
     r = r > 255 ? 255 : r; g = g > 255 ? 255 : g; b = b > 255 ? 255 : b;
     C[o] = r; C[o + 1] = g; C[o + 2] = b;
@@ -313,14 +329,14 @@ function boxMax(b, w, h, r) { // dilatation carrée séparable
 const boxMin = (b, w, h, r) => { const n = new Uint8Array(w * h); for (let i = 0; i < n.length; i++) n[i] = 1 - b[i]; const d = boxMax(n, w, h, r); for (let i = 0; i < n.length; i++) d[i] = 1 - d[i]; return d; };
 // petite image (côté ≤ side) en couleurs normalisées par la couleur du papier (1 = papier)
 function petit(rgb, w, h, f, ref) {
-  const sw = Math.ceil(w / f), sh = Math.ceil(h / f), sat = new Float32Array(sw * sh), lum = new Float32Array(sw * sh);
+  const sw = Math.ceil(w / f), sh = Math.ceil(h / f), sat = new Float32Array(sw * sh), lum = new Float32Array(sw * sh), warm = new Float32Array(sw * sh);
   for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
     let r = 0, g = 0, b = 0, c = 0;
     for (let j = 0; j < f; j += 2) for (let i = 0; i < f; i += 2) { const xx = Math.min(w - 1, x * f + i), yy = Math.min(h - 1, y * f + j), o = (yy * w + xx) * 3; r += rgb[o]; g += rgb[o + 1]; b += rgb[o + 2]; c++; }
     r = r / c / ref[0]; g = g / c / ref[1]; b = b / c / ref[2];
-    const mx = Math.max(r, g, b), mn = Math.min(r, g, b); sat[y * sw + x] = mx > 0.04 ? (mx - mn) / mx : 0; lum[y * sw + x] = 0.299 * r + 0.587 * g + 0.114 * b;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b); sat[y * sw + x] = mx > 0.04 ? (mx - mn) / mx : 0; lum[y * sw + x] = 0.299 * r + 0.587 * g + 0.114 * b; warm[y * sw + x] = mx > 0.04 ? (r - b) / mx : 0;
   }
-  return { sw, sh, sat, lum };
+  return { sw, sh, sat, lum, warm };
 }
 function refPapier(rgb, w, h) { // couleur du papier : les pixels les plus clairs et peu colorés de la partie centrale
   const lst = [];
@@ -344,6 +360,11 @@ function masqueEtranger(rgb, w, h, ref) {
   // ombres de la main : grandes zones sombres (les traits d'écriture, trop fins, disparaissent à l'ouverture et ne sont pas touchés)
   const dk = new Uint8Array(n); for (let i = 0; i < n; i++) dk[i] = P.lum[i] < 0.62 ? 1 : 0;
   const dko = boxMax(boxMin(dk, sw, sh, 3), sw, sh, 3); for (let i = 0; i < n; i++) if (dko[i]) b[i] = 1;
+  { // la main est suivie jusqu'au bout : à partir des zones sûres, on gagne de proche en proche les pixels de teinte chaude (ongles, reflets, bords de doigts)
+    const weak = new Uint8Array(n); for (let i = 0; i < n; i++) weak[i] = P.warm[i] > 0.1 && P.sat[i] > 0.15 && P.lum[i] < 0.93 ? 1 : 0;
+    const q = []; for (let i = 0; i < n; i++) if (b[i]) q.push(i);
+    while (q.length) { const i = q.pop(), x = i % sw, y = (i - x) / sw; for (const j of [x > 0 ? i - 1 : -1, x < sw - 1 ? i + 1 : -1, y > 0 ? i - sw : -1, y < sh - 1 ? i + sw : -1]) if (j >= 0 && !b[j] && weak[j]) { b[j] = 1; q.push(j); } }
+  }
   b = boxMin(boxMax(b, sw, sh, 4), sw, sh, 4); // ferme les ongles clairs et les reflets sur les doigts
   const seen = new Uint8Array(n), st = [], push = (x, y) => { const i = y * sw + x; if (b[i] && !seen[i]) { seen[i] = 1; st.push(i); } };
   for (let x = 0; x < sw; x++) { push(x, 0); push(x, sh - 1); } for (let y = 0; y < sh; y++) { push(0, y); push(sw - 1, y); }
