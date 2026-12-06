@@ -341,6 +341,9 @@ function masquePapier(rgb, w, h) {
 function masqueEtranger(rgb, w, h, ref) {
   const f = 4, P = petit(rgb, w, h, f, ref), { sw, sh } = P, n = sw * sh; let b = new Uint8Array(n);
   for (let i = 0; i < n; i++) b[i] = (P.sat[i] > 0.27 && P.lum[i] < 0.95) || (P.lum[i] < 0.22 && P.sat[i] > 0.15) ? 1 : 0;
+  // ombres de la main : grandes zones sombres (les traits d'écriture, trop fins, disparaissent à l'ouverture et ne sont pas touchés)
+  const dk = new Uint8Array(n); for (let i = 0; i < n; i++) dk[i] = P.lum[i] < 0.62 ? 1 : 0;
+  const dko = boxMax(boxMin(dk, sw, sh, 3), sw, sh, 3); for (let i = 0; i < n; i++) if (dko[i]) b[i] = 1;
   b = boxMin(boxMax(b, sw, sh, 4), sw, sh, 4); // ferme les ongles clairs et les reflets sur les doigts
   const seen = new Uint8Array(n), st = [], push = (x, y) => { const i = y * sw + x; if (b[i] && !seen[i]) { seen[i] = 1; st.push(i); } };
   for (let x = 0; x < sw; x++) { push(x, 0); push(x, sh - 1); } for (let y = 0; y < sh; y++) { push(0, y); push(sw - 1, y); }
