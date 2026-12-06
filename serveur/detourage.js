@@ -114,7 +114,14 @@ let CONV = null; try { CONV = require("./convertir.js"); } catch (e) { console.l
 let SCANNER = null; try { SCANNER = require("./scanner.js"); } catch (e) { console.log("scanner HD absent :", e.code === "MODULE_NOT_FOUND" ? "scanner.js non installé" : e.message); }
 // masque du papier pour le scanner : le modèle « objet » (U²-Net) ; sans lui, les coins sont ceux de l'application
 async function maskPapier(jpeg) {
-  const png = await cutout(jpeg, "objet", true), r = await sharp(png).extractChannel(0).raw().toBuffer({ resolveWithObject: true });
+  let png = null;
+  // option « scanner précis » : le grand modèle (BiRefNet) trouve les bords ; s'il est trop lent, le modèle objets prend le relais
+  if (process.env.SCAN_MASK === "precis") {
+    try { png = await Promise.race([cutout(jpeg, "precis", true), new Promise((_, r) => setTimeout(() => r(new Error("delai_precis")), +process.env.SCAN_MASK_MS || 45000))]); }
+    catch (e) { console.error("scanner précis indisponible, modèle objets :", e && e.message); png = null; }
+  }
+  if (!png) png = await cutout(jpeg, "objet", true);
+  const r = await sharp(png).extractChannel(0).raw().toBuffer({ resolveWithObject: true });
   return { data: r.data, w: r.info.width, h: r.info.height };
 }
 
