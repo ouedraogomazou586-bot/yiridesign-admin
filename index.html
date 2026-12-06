@@ -530,16 +530,29 @@ async function fin(){var z=$("fi"),R=fRange(FP.k);
  $("fcsv").onclick=function(){var rows=[["date","montant_FCFA","credits","pack","moyen","reference","active"]];L.forEach(function(x){rows.push([x.at,x.montant,x.credits,x.pack,x.canal,x.ref||"",x.active?"oui":"non"])});
   rows.push([]);rows.push(["total",f.ca,f.credits_vendus,"","","",""]);var b=new Blob(["﻿"+rows.map(function(a){return a.map(function(v){return '"'+String(v==null?"":v).replace(/"/g,'""')+'"'}).join(";")}).join("\n")],{type:"text/csv"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="finances_"+f.debut+"_"+f.fin+".csv";a.click();};
  function bindP(){Array.prototype.forEach.call(z.querySelectorAll("[data-fp]"),function(b){b.onclick=function(){FP.k=b.dataset.fp;fin()}});var g=$("fgo");if(g)g.onclick=function(){FP.d0=$("fd0").value;FP.d1=$("fd1").value;if(FP.d0&&FP.d1&&FP.d0<=FP.d1)fin();};}}
+
+/* Paiements de test : on les marque pour qu'ils ne comptent plus dans les chiffres */
+async function ptest(R){var e=$("fptest");if(!e){var z=$("fi");e=document.createElement("div");e.id="fptest";z.appendChild(e);}
+ var r=await sb.rpc("admin_paiements_liste",{p_debut:R[0],p_fin:R[1]});
+ if(r.error){e.innerHTML='<h2>Paiements de test</h2><p class="mu">'+(/admin_paiements_liste/.test(r.error.message)?'Exécute d\'abord le fichier paiements_test.sql dans Supabase.':'Erreur : '+esc(r.error.message))+'</p>';return}
+ var L=r.data||[],nt=L.filter(function(x){return x.test}).length;
+ var h='<h2>Paiements de test</h2><p class="mu">Un paiement marqué « test » reste enregistré mais ne compte plus dans les chiffres ci-dessus. Marque tes essais, garde seulement les vrais paiements. ('+nt+' marqué(s) sur '+L.length+')</p>'
+  +'<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="sec" id="pt_all" style="margin:0 0 10px">Tout marquer « test » (cette période)</button><button class="sec" id="pt_none" style="margin:0 0 10px">Tout remettre dans les chiffres</button></div>'
+  +L.map(function(x,i){return '<div class="cd" style="font:14px/1.4 system-ui,sans-serif;align-items:center;gap:8px"><span style="flex:1">'+esc(new Date(x.at).toLocaleString("fr-FR"))+' · <b>'+fF(x.montant)+'</b> · '+esc(x.operateur||"Mobile Money")+'<br><span class="mu">'+esc(x.statut==="ok"?"Réussi":x.statut==="echec"?"Échoué":"En attente")+(x.test?' · TEST (non compté)':'')+'</span></span><button class="sec" data-pt="'+i+'" style="margin:0;padding:6px 10px;white-space:nowrap">'+(x.test?'Compter':'Test')+'</button></div>'}).join("");
+ e.innerHTML=h;
+ var go=async function(ref,t){var q=await sb.rpc("admin_paiement_test",{p_ref:ref,p_test:t,p_debut:R[0],p_fin:R[1]});if(q.error){alert("Erreur : "+q.error.message);return}fin();};
+ Array.prototype.forEach.call(e.querySelectorAll("[data-pt]"),function(b){b.onclick=function(){var x=L[+b.dataset.pt];if(!x.ref){alert("Ce paiement n'a pas de référence.");return}go(x.ref,!x.test)}});
+ $("pt_all").onclick=function(){go("",true)};$("pt_none").onclick=function(){go("",false)};}
 async function finPay(R){var e=$("fpay");if(!e)return;var r=await sb.rpc("admin_paiements",{p_debut:R[0],p_fin:R[1]});
  if(r.error){e.innerHTML='<h2>Paiements Mobile Money</h2><p class="mu">'+(/admin_paiements/.test(r.error.message)?'Exécute d\'abord le fichier paiements.sql dans Supabase.':'Erreur : '+esc(r.error.message))+'</p>';return}
  var p=r.data,t=p.total||0,tx=t?Math.round(100*p.ok/t):0;
  var h='<h2>Paiements Mobile Money</h2>';
- if(!t){e.innerHTML=h+'<p class="mu">Aucun paiement automatique sur cette période. Ce tableau se remplira quand le paiement sera branché.</p>';return}
+ if(!t){e.innerHTML=h+'<p class="mu">Aucun paiement automatique sur cette période. Ce tableau se remplira quand le paiement sera branché.</p>';ptest(R);return}
  h+='<div class="grid"><div class="c"><div class="n">'+p.ok+'</div><div class="l">Réussis</div></div><div class="c"><div class="n">'+p.echec+'</div><div class="l">Échoués</div></div><div class="c"><div class="n">'+p.attente+'</div><div class="l">En attente</div></div><div class="c"><div class="n">'+tx+' %</div><div class="l">Taux de réussite</div></div></div>';
  h+='<div class="grid" style="margin-top:10px"><div class="c"><div class="n">'+fF(p.montant_ok)+'</div><div class="l">Encaissé</div></div><div class="c"><div class="n">'+fF(p.montant_perdu)+'</div><div class="l">Paiements échoués</div></div></div>';
  var O=p.par_operateur||[];if(O.length)h+='<p class="mu">'+O.map(function(x){return esc(x.nom)+' : '+x.ok+' réussi(s), '+x.echec+' échoué(s)'}).join(' · ')+'</p>';
  var E=p.echecs||[];if(E.length)h+='<h2>Derniers échecs et attentes</h2>'+E.map(function(x){return '<div class="cd" style="font:14px/1.4 system-ui,sans-serif"><span style="flex:1">'+esc(new Date(x.at).toLocaleString("fr-FR"))+' · <b>'+fF(x.montant)+'</b> · '+esc(x.operateur||"Mobile Money")+'<br><span class="mu">'+esc(x.motif||"Motif inconnu")+(x.ref?' · '+esc(x.ref):'')+'</span></span></div>'}).join("");
- e.innerHTML=h;}
+ e.innerHTML=h;ptest(R);}
 
 /* Onglet Fournisseurs : qui fait quoi, coût pour toi, limites de la version Play */
 function foAdmin(){var b=$("fos");if(!b)return;
