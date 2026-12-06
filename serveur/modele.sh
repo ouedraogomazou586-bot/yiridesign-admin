@@ -154,7 +154,8 @@ EOF
     echo "Scanner HD : bords trouvés par le grand modèle (plus précis, plus lent)…"
     for f in detourage.js scanner.js; do curl -fsSL "$RAW/$f" -o "$D/$f.new" && mv "$D/$f.new" "$D/$f" || { echo "ERREUR : $f non téléchargé."; exit 1; }; done
     chown yirirelais "$D"/*.js 2>/dev/null || true
-    mkdir -p "$DROP"; printf '[Service]\nEnvironment=SCAN_MASK=precis\nEnvironment=SCAN_TIMEOUT=120000\n' > "$DROP/scanner.conf"
+    mkdir -p "$DROP"; MS=45000; [ -f "$DROP/modele.conf" ] && MS=100000   # grand modèle (complet) : plus lent, on lui laisse plus de temps
+    printf '[Service]\nEnvironment=SCAN_MASK=precis\nEnvironment=SCAN_MASK_MS=%s\nEnvironment=SCAN_TIMEOUT=140000\n' "$MS" > "$DROP/scanner.conf"
     systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
     attendre || true; etat
     echo "Fais un Scanner HD, puis « bash modele.sh etat » : le temps total s'affiche (scanner ok … ms). Trop lent (plus de 40 s) ? Reviens avec :  bash modele.sh scanner-rapide" ;;
