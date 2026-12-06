@@ -212,23 +212,25 @@ function warp(rgb, sw, sh, q, side, asp) {
 }
 
 /* ---------------------------------------------------------------- page propre : ombres effacées, fond blanc, texte net */
-// fond du papier, canal par canal : grande valeur de chaque case (le texte sombre est ignoré), dilatée puis lissée, puis agrandie
-function fond(rgb, w, h, ch) {
-  const cs = Math.max(8, Math.round(Math.max(w, h) / 150)), gw = Math.ceil(w / cs), gh = Math.ceil(h / cs);
-  let g = new Float32Array(gw * gh);
-  const buf = [];
+// fond du papier : grande valeur de chaque case (le texte sombre est ignoré). ch = 0,1,2 (couleur) ou -1 (luminosité)
+function grille(rgb, w, h, ch) {
+  const cs = Math.max(8, Math.round(Math.max(w, h) / 150)), gw = Math.ceil(w / cs), gh = Math.ceil(h / cs), g = new Float32Array(gw * gh), buf = [];
   for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
     buf.length = 0; const x1 = Math.min(w, (gx + 1) * cs), y1 = Math.min(h, (gy + 1) * cs);
-    for (let y = gy * cs; y < y1; y += 2) for (let x = gx * cs; x < x1; x += 2) buf.push(rgb[(y * w + x) * 3 + ch]);
+    for (let y = gy * cs; y < y1; y += 2) for (let x = gx * cs; x < x1; x += 2) { const o = (y * w + x) * 3; buf.push(ch < 0 ? 0.299 * rgb[o] + 0.587 * rgb[o + 1] + 0.114 * rgb[o + 2] : rgb[o + ch]); }
     buf.sort((a, b) => a - b); g[gy * gw + gx] = buf[Math.min(buf.length - 1, Math.floor(buf.length * 0.9))];
   }
+  return { g, gw, gh, cs };
+}
+function lisser(F, rMax, rMoy, passMoy) { // dilatation (le texte disparaît du fond) puis moyenne (fond lisse)
+  const { gw, gh } = F;
   const filt = (src, r, mode) => { const o = new Float32Array(gw * gh);
     for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { let a = mode === "max" ? -1 : 0, c = 0;
       for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) { const xx = Math.min(gw - 1, Math.max(0, x + i)), yy = Math.min(gh - 1, Math.max(0, y + j)), v = src[yy * gw + xx]; if (mode === "max") { if (v > a) a = v; } else { a += v; c++; } }
       o[y * gw + x] = mode === "max" ? a : a / c; }
     return o; };
-  g = filt(g, 1, "max"); g = filt(g, 1, "max"); g = filt(g, 2, "mean"); g = filt(g, 2, "mean");
-  return { g, gw, gh, cs };
+  let g = F.g; g = filt(g, rMax, "max"); g = filt(g, rMax, "max"); for (let i = 0; i < (passMoy || 2); i++) g = filt(g, rMoy, "mean");
+  return { g, gw, gh, cs: F.cs };
 }
 function bgAt(F, x, y) { // interpolation bilinéaire de la grille du fond
   const fx = Math.min(F.gw - 1, Math.max(0, (x + 0.5) / F.cs - 0.5)), fy = Math.min(F.gh - 1, Math.max(0, (y + 0.5) / F.cs - 0.5));
@@ -236,27 +238,123 @@ function bgAt(F, x, y) { // interpolation bilinéaire de la grille du fond
   if (F.gw < 2 || F.gh < 2) return g[0];
   return (g[i] * (1 - tx) + g[i + 1] * tx) * (1 - ty) + (g[i + F.gw] * (1 - tx) + g[i + F.gw + 1] * tx) * ty;
 }
-function nettoyer(rgb, w, h, rendu) {
-  const F = [fond(rgb, w, h, 0), fond(rgb, w, h, 1), fond(rgb, w, h, 2)], out = Buffer.alloc(w * h * 3), hist = new Uint32Array(256);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const o = (y * w + x) * 3;
-    for (let c = 0; c < 3; c++) { const b = Math.max(70, bgAt(F[c], x, y)), v = Math.min(255, rgb[o + c] * 255 / b * 1.02); out[o + c] = v; }
-    hist[(0.299 * out[o] + 0.587 * out[o + 1] + 0.114 * out[o + 2]) | 0]++;
+// cases « étrangères » reliées au bord de la page : tissu, table, doigts, main (couleur très différente du papier ou beaucoup plus sombre)
+function etranger(R, ref) {
+  const { gw, gh } = R[0], n = gw * gh, bad = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = [R[0].g[i] / ref[0], R[1].g[i] / ref[1], R[2].g[i] / ref[2]], mx = Math.max(r[0], r[1], r[2]), mn = Math.min(r[0], r[1], r[2]);
+    if (mx - mn > 0.2 || (r[0] + r[1] + r[2]) / 3 < 0.55) bad[i] = 1;
   }
-  // point noir : 0,5 % des pixels les plus sombres (jamais plus de 90, pour ne pas écraser un scan pâle)
-  const N = w * h; let a = 0, lo = 0; for (; lo < 255; lo++) { a += hist[lo]; if (a >= N * 0.005) break; } lo = Math.min(90, lo);
-  const lut = new Uint8Array(256); for (let v = 0; v < 256; v++) lut[v] = Math.max(0, Math.min(255, Math.round((v - lo) * 255 / Math.max(60, 255 - lo))));
+  const seen = new Uint8Array(n), st = [];
+  const push = (x, y) => { const i = y * gw + x; if (bad[i] && !seen[i]) { seen[i] = 1; st.push(i); } };
+  for (let x = 0; x < gw; x++) { push(x, 0); push(x, gh - 1); } for (let y = 0; y < gh; y++) { push(0, y); push(gw - 1, y); }
+  while (st.length) { const i = st.pop(), x = i % gw, y = (i - x) / gw; if (x > 0) push(x - 1, y); if (x < gw - 1) push(x + 1, y); if (y > 0) push(x, y - 1); if (y < gh - 1) push(x, y + 1); }
+  let cnt = 0; for (let i = 0; i < n; i++) cnt += seen[i];
+  if (cnt > n * 0.45) return null; // trop grand : probablement une page très colorée, on ne touche à rien
+  return seen;
+}
+function nettoyer(rgb, w, h, rendu) {
+  const N = w * h, R = [0, 1, 2].map((c) => grille(rgb, w, h, c)), gw = R[0].gw, gh = R[0].gh, n = gw * gh;
+  // couleur du papier : moyenne des 35 % de cases les plus claires
+  const Y0 = grille(rgb, w, h, -1), ord = Array.from(Y0.g.keys()).sort((a, b) => Y0.g[b] - Y0.g[a]).slice(0, Math.max(4, Math.round(n * 0.35)));
+  const ref = [0, 1, 2].map((c) => Math.max(90, ord.reduce((s, i) => s + R[c].g[i], 0) / ord.length));
+  const refY = 0.299 * ref[0] + 0.587 * ref[1] + 0.114 * ref[2];
+  const bad = etranger(R, ref);
+  // le fond (luminosité) ignore les cases étrangères ; la balance des blancs est la même partout (plus de taches de couleur)
+  if (bad) for (let i = 0; i < n; i++) if (bad[i]) Y0.g[i] = refY;
+  const FY = lisser(Y0, 1, 2, 2);
+  const M = masqueEtranger(rgb, w, h, ref);
+  const Y = new Float32Array(N), C = Buffer.alloc(N * 3), hist = new Uint32Array(256);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * w + x) * 3, i = y * w + x, bl = Math.max(70, bgAt(FY, x, y)), k = 255 / bl * 1.02;
+    let r = rgb[o] * k * refY / ref[0], g = rgb[o + 1] * k * refY / ref[1], b = rgb[o + 2] * k * refY / ref[2];
+    if (M) { // doigts, tissu près des bords → blanc (bord adouci)
+      const al = alphaAt(M, x, y);
+      if (al > 0.02) { const t = Math.min(1, al * 3); r += (255 - r) * t; g += (255 - g) * t; b += (255 - b) * t; }
+      const a2 = alphaAt(M, x, y, 2); // halo autour de la main : ombre portée et tons clairs ramenés au blanc (l'encre sombre n'est pas touchée)
+      if (a2 > 0.02) { const l = 0.299 * r + 0.587 * g + 0.114 * b, k = a2 * Math.min(1, Math.max(0, (l - 150) / 60)); r += (255 - r) * k; g += (255 - g) * k; b += (255 - b) * k; }
+    }
+    r = r > 255 ? 255 : r; g = g > 255 ? 255 : g; b = b > 255 ? 255 : b;
+    C[o] = r; C[o + 1] = g; C[o + 2] = b;
+    const yy = 0.299 * r + 0.587 * g + 0.114 * b; Y[i] = yy; hist[yy | 0]++;
+  }
+  // point noir (0,3 % des pixels les plus sombres, max 90) et point blanc : les ombres légères (plis) deviennent blanches
+  let a = 0, lo = 0; for (; lo < 255; lo++) { a += hist[lo]; if (a >= N * 0.003) break; } lo = Math.min(90, lo);
+  const wp = 252;
+  const lut = new Float32Array(256); for (let v = 0; v < 256; v++) {
+    let s = (v - lo) / Math.max(60, wp - lo); s = s < 0 ? 0 : s > 1 ? 1 : s;
+    const sm = s * s * (3 - 2 * s); lut[v] = 249 * (s * 0.7 + sm * 0.3); // courbe en S douce : texte plus noir, papier blanc
+  }
+  const out = Buffer.alloc(N * (rendu === "couleur" ? 3 : 1));
   if (rendu === "nb") {
-    const hh = new Uint32Array(256); for (let i = 0; i < N; i++) { const o = i * 3; hh[lut[(0.299 * out[o] + 0.587 * out[o + 1] + 0.114 * out[o + 2]) | 0]]++; }
+    const hh = new Uint32Array(256); for (let i = 0; i < N; i++) hh[Math.round(lut[Y[i] | 0])]++;
     let sum = 0; for (let t = 0; t < 256; t++) sum += t * hh[t]; let sB = 0, wB = 0, mx = -1, th = 128;
     for (let t = 0; t < 256; t++) { wB += hh[t]; if (!wB) continue; const wF = N - wB; if (!wF) break; sB += t * hh[t]; const mB = sB / wB, mF = (sum - sB) / wF, bv = wB * wF * (mB - mF) * (mB - mF); if (bv > mx) { mx = bv; th = t; } }
     th = Math.min(200, Math.round(th * 1.08));
-    const g1 = Buffer.alloc(N); for (let i = 0; i < N; i++) { const o = i * 3; g1[i] = lut[(0.299 * out[o] + 0.587 * out[o + 1] + 0.114 * out[o + 2]) | 0] > th ? 255 : 0; }
-    return { data: g1, channels: 1 };
+    for (let i = 0; i < N; i++) out[i] = lut[Y[i] | 0] > th ? 255 : 0;
+    return { data: out, channels: 1 };
   }
-  if (rendu === "gris") { const g1 = Buffer.alloc(N); for (let i = 0; i < N; i++) { const o = i * 3; g1[i] = lut[(0.299 * out[o] + 0.587 * out[o + 1] + 0.114 * out[o + 2]) | 0]; } return { data: g1, channels: 1 }; }
-  for (let i = 0; i < N * 3; i++) out[i] = lut[out[i]];
+  if (rendu === "gris") { for (let i = 0; i < N; i++) out[i] = lut[Y[i] | 0] + 0.5; return { data: out, channels: 1 }; }
+  for (let i = 0; i < N; i++) { // courbe sur la luminosité ; les couleurs (stylo bleu, tampons) gardent leur teinte, le papier devient neutre
+    const o = i * 3, yy = Y[i], ny = lut[yy | 0] + (lut[Math.min(255, (yy | 0) + 1)] - lut[yy | 0]) * (yy - (yy | 0)), f = yy > 1 ? Math.min(4, ny / yy) : 1;
+    const sat = yy > 190 ? Math.max(0.5, 1 - (yy - 190) / 65 * 0.5) : 1; // le papier clair perd ses reflets de couleur
+    for (let c = 0; c < 3; c++) { const v = yy + (C[o + c] - yy) * sat; out[o + c] = Math.max(0, Math.min(255, (yy + (v - yy) * 1) * f + 0.5)); }
+  }
   return { data: out, channels: 3 };
+}
+
+/* ---------------------------------------------------------------- détection par la couleur : papier / doigts / tissu */
+function boxMax(b, w, h, r) { // dilatation carrée séparable
+  const t = new Uint8Array(w * h), o = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 0; for (let i = Math.max(0, x - r); i <= Math.min(w - 1, x + r) && !v; i++) v = b[y * w + i]; t[y * w + x] = v; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 0; for (let j = Math.max(0, y - r); j <= Math.min(h - 1, y + r) && !v; j++) v = t[j * w + x]; o[y * w + x] = v; }
+  return o;
+}
+const boxMin = (b, w, h, r) => { const n = new Uint8Array(w * h); for (let i = 0; i < n.length; i++) n[i] = 1 - b[i]; const d = boxMax(n, w, h, r); for (let i = 0; i < n.length; i++) d[i] = 1 - d[i]; return d; };
+// petite image (côté ≤ side) en couleurs normalisées par la couleur du papier (1 = papier)
+function petit(rgb, w, h, f, ref) {
+  const sw = Math.ceil(w / f), sh = Math.ceil(h / f), sat = new Float32Array(sw * sh), lum = new Float32Array(sw * sh);
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+    let r = 0, g = 0, b = 0, c = 0;
+    for (let j = 0; j < f; j += 2) for (let i = 0; i < f; i += 2) { const xx = Math.min(w - 1, x * f + i), yy = Math.min(h - 1, y * f + j), o = (yy * w + xx) * 3; r += rgb[o]; g += rgb[o + 1]; b += rgb[o + 2]; c++; }
+    r = r / c / ref[0]; g = g / c / ref[1]; b = b / c / ref[2];
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b); sat[y * sw + x] = mx > 0.04 ? (mx - mn) / mx : 0; lum[y * sw + x] = 0.299 * r + 0.587 * g + 0.114 * b;
+  }
+  return { sw, sh, sat, lum };
+}
+function refPapier(rgb, w, h) { // couleur du papier : les pixels les plus clairs et peu colorés de la partie centrale
+  const lst = [];
+  for (let y = Math.floor(h * 0.15); y < h * 0.85; y += 7) for (let x = Math.floor(w * 0.15); x < w * 0.85; x += 7) { const o = (y * w + x) * 3, r = rgb[o], g = rgb[o + 1], b = rgb[o + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b); if (mx > 90 && (mx - mn) / mx < 0.3) lst.push([0.299 * r + 0.587 * g + 0.114 * b, r, g, b]); }
+  if (lst.length < 50) return [200, 200, 200];
+  lst.sort((a, b) => b[0] - a[0]); const t = lst.slice(0, Math.max(30, Math.round(lst.length * 0.3)));
+  return [1, 2, 3].map((c) => Math.max(90, t.reduce((s, p) => s + p[c], 0) / t.length));
+}
+// masque binaire du papier (petite image) : clair, peu coloré ; les traits d'encre sont rebouchés
+function masquePapier(rgb, w, h) {
+  const ref = refPapier(rgb, w, h), f = Math.max(2, Math.round(Math.max(w, h) / 480)), P = petit(rgb, w, h, f, ref), n = P.sw * P.sh, b = new Uint8Array(n);
+  for (let i = 0; i < n; i++) b[i] = P.lum[i] > 0.5 && P.sat[i] < 0.24 ? 1 : 0;
+  const c = boxMin(boxMax(b, P.sw, P.sh, 2), P.sw, P.sh, 2), o = boxMax(boxMin(c, P.sw, P.sh, 1), P.sw, P.sh, 1);
+  const d = new Uint8Array(n); for (let i = 0; i < n; i++) d[i] = o[i] ? 255 : 0;
+  return { data: d, w: P.sw, h: P.sh };
+}
+// zones étrangères (doigts, tissu) reliées au bord de la page redressée → alpha adouci (petite image)
+function masqueEtranger(rgb, w, h, ref) {
+  const f = 4, P = petit(rgb, w, h, f, ref), { sw, sh } = P, n = sw * sh; let b = new Uint8Array(n);
+  for (let i = 0; i < n; i++) b[i] = (P.sat[i] > 0.27 && P.lum[i] < 0.95) || (P.lum[i] < 0.22 && P.sat[i] > 0.15) ? 1 : 0;
+  b = boxMin(boxMax(b, sw, sh, 4), sw, sh, 4); // ferme les ongles clairs et les reflets sur les doigts
+  const seen = new Uint8Array(n), st = [], push = (x, y) => { const i = y * sw + x; if (b[i] && !seen[i]) { seen[i] = 1; st.push(i); } };
+  for (let x = 0; x < sw; x++) { push(x, 0); push(x, sh - 1); } for (let y = 0; y < sh; y++) { push(0, y); push(sw - 1, y); }
+  while (st.length) { const i = st.pop(), x = i % sw, y = (i - x) / sw; if (x > 0) push(x - 1, y); if (x < sw - 1) push(x + 1, y); if (y > 0) push(x, y - 1); if (y < sh - 1) push(x, y + 1); }
+  let cnt = 0; for (let i = 0; i < n; i++) cnt += seen[i]; if (!cnt || cnt > n * 0.5) return null;
+  const d = boxMax(seen, sw, sh, 4); let a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = d[i];
+  for (let it = 0; it < 3; it++) { const o = new Float32Array(n); for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) { let s = 0, c = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { s += a[Math.min(sh - 1, Math.max(0, y + j)) * sw + Math.min(sw - 1, Math.max(0, x + i))]; c++; } o[y * sw + x] = s / c; } a = o; }
+  const d2 = boxMax(seen, sw, sh, 10); let a2 = new Float32Array(n); for (let i = 0; i < n; i++) a2[i] = d2[i];
+  for (let it = 0; it < 4; it++) { const o = new Float32Array(n); for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) { let s = 0, c = 0; for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { s += a2[Math.min(sh - 1, Math.max(0, y + j)) * sw + Math.min(sw - 1, Math.max(0, x + i))]; c++; } o[y * sw + x] = s / c; } a2 = o; }
+  return { a, a2, sw, sh, f };
+}
+function alphaAt(M, x, y, key) {
+  const fx = Math.min(M.sw - 1.001, Math.max(0, x / M.f - 0.5)), fy = Math.min(M.sh - 1.001, Math.max(0, y / M.f - 0.5)), x0 = fx | 0, y0 = fy | 0, tx = fx - x0, ty = fy - y0, i = y0 * M.sw + x0, g = key === 2 ? M.a2 : M.a;
+  return (g[i] * (1 - tx) + g[i + 1] * tx) * (1 - ty) + (g[i + M.sw] * (1 - tx) + g[i + M.sw + 1] * tx) * ty;
 }
 
 /* ---------------------------------------------------------------- lecture du texte (tesseract) */
@@ -299,19 +397,38 @@ function texteDe(mots) { // mots → texte, une ligne par ligne du document
 
 
 /* ---------------------------------------------------------------- lecture du texte d'une photo (service « ocr ») */
-async function lireTexte(buf, lang, ms) {
+async function lireTexte(buf, lang, ms, maskFn) {
+  const L1 = await lireTexte1(buf, lang, ms);
+  if (!maskFn) return L1;
+  // photo penchée : on retrouve la page, on la redresse et on la lit aussi ; on garde la meilleure lecture
+  try {
+    const r = await scanPage(buf, { rendu: "gris", lang, ocr: true, ocrMs: ms }, maskFn);
+    if (r.bords === "serveur" && r.mots.length) {
+      const sc = (m) => m.reduce((a, x) => a + x.t.length * Math.max(1, x.c), 0), s1 = L1.score || 0, s2 = sc(r.mots);
+      if (s2 > s1 * 0.85) return { texte: r.texte, mots: r.mots.length, conf: Math.round(r.mots.reduce((a, x) => a + x.c, 0) / r.mots.length), mode: "page_redressee", score: s2 };
+    }
+  } catch (e) { console.error("lecture : page redressée impossible", e && e.message); }
+  return L1;
+}
+async function lireTexte1(buf, lang, ms) {
   const langue = await choixLangue(lang); if (!langue) throw new Error("ocr_absent");
   const m = await sharp(buf, { failOn: "none" }).rotate().metadata(); let W = m.width || 0, H = m.height || 0; if (!W || !H) throw new Error("image_illisible");
   const k = Math.max(OCRSIDE, 1) / Math.max(W, H), s = Math.min(Math.max(k, 0.5), 2.5); // vise ~2000 px sur le grand côté (jamais plus de x2,5)
   const ow = Math.round(W * s), oh = Math.round(H * s), f = path.join(TMP, "yiri-ocr-" + crypto.randomBytes(8).toString("hex") + ".png");
   try {
-    await sharp(buf, { failOn: "none" }).rotate().resize(ow, oh, { kernel: "lanczos3" }).greyscale().normalise().sharpen({ sigma: 0.8 }).png({ compressionLevel: 1 }).toFile(f);
+    // la photo est d'abord aplatie (ombres, éclairage inégal, fond) comme dans le Scanner HD : le texte devient bien plus lisible
+    let prete = null;
+    try {
+      const rgb0 = await sharp(buf, { failOn: "none" }).rotate().resize(ow, oh, { kernel: "lanczos3" }).removeAlpha().raw().toBuffer(), net = nettoyer(rgb0, ow, oh, "gris");
+      prete = sharp(net.data, { raw: { width: ow, height: oh, channels: 1 } });
+    } catch (e) { console.error("lecture : aplatissement ignoré", e && e.message); }
+    await (prete || sharp(buf, { failOn: "none" }).rotate().resize(ow, oh, { kernel: "lanczos3" }).greyscale().normalise()).sharpen({ sigma: 0.8 }).png({ compressionLevel: 1 }).toFile(f);
     // deux lectures : « page » (bon ordre des lignes) et « texte épars » (photo penchée, affiche, étiquette) ; on garde la plus fournie
     const poids = (m) => m.reduce((a, x) => a + x.t.length, 0), cf = (m) => m.length ? m.reduce((a, x) => a + x.c * Math.max(1, x.t.length), 0) / m.reduce((a, x) => a + Math.max(1, x.t.length), 0) : 0;
     const A = parseTsv(await lire(f, langue, ms || 45000, 3), ow, oh);
     const B = parseTsv(await lire(f, langue, ms || 45000, 11), ow, oh);
     const mots = poids(B) > poids(A) * 1.25 ? B : A, conf = cf(mots);
-    return { texte: texteDe(mots), mots: mots.length, conf: Math.round(conf), mode: mots === B ? "epars" : "page" };
+    return { texte: texteDe(mots), mots: mots.length, conf: Math.round(conf), mode: mots === B ? "epars" : "page", score: mots.reduce((a, x) => a + x.t.length * Math.max(1, x.c), 0) };
   } finally { fs.unlink(f, () => {}); }
 }
 
@@ -330,7 +447,14 @@ async function scanPage(buf, opt, maskFn) {
   if (given && !opt.redetect) { q = given; bords = "app"; }
   else if (maskFn) {
     try {
-      const m = await maskFn(jpeg); const r = quadFromMask(m.data, m.w, m.h);
+      const m = await maskFn(jpeg); let r = quadFromMask(m.data, m.w, m.h), src = "ia";
+      // le papier se reconnaît aussi à sa couleur : on garde ce qui est papier ET reconnu par l'IA (écarte tissu, doigts, table)
+      try {
+        const pm = masquePapier(rgb, W, H), comb = new Uint8Array(pm.w * pm.h);
+        for (let y = 0; y < pm.h; y++) for (let x = 0; x < pm.w; x++) { const mx = Math.min(m.w - 1, Math.floor((x + 0.5) * m.w / pm.w)), my = Math.min(m.h - 1, Math.floor((y + 0.5) * m.h / pm.h)); comb[y * pm.w + x] = pm.data[y * pm.w + x] && m.data[my * m.w + mx] > 127 ? 255 : 0; }
+        const rc = quadFromMask(comb, pm.w, pm.h);
+        if (rc && rc.fill > 0.1 && rc.fill < 0.985 && (!r || qArea(rc.q) > qArea(r.q.map((p) => ({ x: p.x * pm.w / m.w, y: p.y * pm.h / m.h }))) * 0.55)) r = { q: rc.q.map((p) => ({ x: p.x * m.w / pm.w, y: p.y * m.h / pm.h })), fill: rc.fill }, src = "couleur";
+      } catch (e) { console.error("scanner : masque couleur", e && e.message); }
       if (r && r.fill > 0.1 && r.fill < 0.985) {
         let c = r.q.map((p) => ({ x: p.x * W / m.w, y: p.y * H / m.h })); mark("masque");
         const gray = await sharp(jpeg).greyscale().blur(1.2).raw().toBuffer();
@@ -342,12 +466,28 @@ async function scanPage(buf, opt, maskFn) {
   }
   mark("bords");
   const full = [{ x: 0, y: 0 }, { x: W - 1, y: 0 }, { x: W - 1, y: H - 1 }, { x: 0, y: H - 1 }];
-  const qq = q || full, asp = q ? aspectPage(qq, W, H) : 0;
+  let qq = q || full; const asp = q ? aspectPage(qq, W, H) : 0;
+  if (q) { const ins = bords === "serveur" ? 0.012 : 0.004, cx = (qq[0].x + qq[1].x + qq[2].x + qq[3].x) / 4, cy = (qq[0].y + qq[1].y + qq[2].y + qq[3].y) / 4; qq = qq.map((p) => ({ x: p.x + (cx - p.x) * ins * 2, y: p.y + (cy - p.y) * ins * 2 })); } // on rogne un filet : plus de tissu sur les bords
   const w1 = warp(rgb, W, H, qq, OUT, asp); mark("redressement");
   const rendu = opt.rendu === "gris" || opt.rendu === "nb" ? opt.rendu : "couleur";
   const net = nettoyer(w1.rgb, w1.w, w1.h, rendu); mark("nettoyage");
+  if (rendu !== "nb") { // papier lisse : les tons clairs sans détail (taches de compression, marbrures) sont aplanis ; l'encre et les plis francs restent intacts
+    try {
+      const ch = net.channels, bl = await sharp(net.data, { raw: { width: w1.w, height: w1.h, channels: ch } }).blur(7).raw().toBuffer(), D = net.data, nPx = w1.w * w1.h;
+      for (let i = 0; i < nPx; i++) {
+        const o = i * ch, yb = ch === 3 ? 0.299 * bl[o] + 0.587 * bl[o + 1] + 0.114 * bl[o + 2] : bl[o], yo = ch === 3 ? 0.299 * D[o] + 0.587 * D[o + 1] + 0.114 * D[o + 2] : D[o];
+        if (yb < 205) continue; const d = Math.abs(yo - yb); if (d > 16) continue;
+        const k = 0.55 * (d < 6 ? 1 : (16 - d) / 10) * Math.min(1, (yb - 205) / 25);
+        for (let c = 0; c < ch; c++) D[o + c] = D[o + c] + (bl[o + c] - D[o + c]) * k;
+      }
+    } catch (e) { console.error("scanner : lissage du papier", e && e.message); }
+  }
   const fin = sharp(net.data, { raw: { width: w1.w, height: w1.h, channels: net.channels } });
-  const jpg = await fin.clone().sharpen({ sigma: 1.0, m1: 0.5, m2: 1.2 }).jpeg({ quality: 86, mozjpeg: true }).toBuffer();
+  // finition : léger lissage du bruit de la photo, agrandissement doux si la page est petite, netteté sur la luminosité seulement
+  let fin2 = fin.clone(); const grand = Math.max(w1.w, w1.h), up = grand < 1800 ? Math.min(1.8, 1800 / grand) : 1;
+  if (up > 1.05) fin2 = fin2.resize(Math.round(w1.w * up), Math.round(w1.h * up), { kernel: "lanczos3" });
+  fin2 = fin2.blur(0.55).sharpen({ sigma: 1.1 * Math.max(1, up * 0.8), m1: 0.2, m2: 2.2, x1: 2, y2: 12, y3: 22 });
+  const jpg = await fin2.jpeg({ quality: 90, mozjpeg: true, chromaSubsampling: "4:4:4" }).toBuffer();
   let mots = [], texte = "", ocr = "non";
   if (opt.ocr !== false) {
     const langue = await choixLangue(opt.lang);

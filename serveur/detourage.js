@@ -92,13 +92,13 @@ async function cutout(buf, mode, masque, affiner) {
   let s2 = 0; for (let i = 0; i < W * H; i++) s2 += mask[i];
   const couv2 = s2 / (255 * W * H);
   if (!(couv2 > 0.03 && couv2 < 0.97) || Math.abs(couv2 - couv) > 0.08) { console.error("masque final incohérent", couv.toFixed(3), couv2.toFixed(3)); throw new Error("masque_incoherent"); }
-  // portrait : contours plus fins (filtre guidé sur la vraie photo) ; sans effet sur les autres modes
+  // contours plus fins pour tous les modes (filtre guidé sur la vraie photo) : le masque du modèle est petit (320 à 1024 px), les bords sortent sinon flous ou en escalier
   let mask2 = mask;
-  if (portrait && affiner && MATTING) { try { mask2 = MATTING.affinerMasque(rgb, W, H, mask); } catch (e) { console.error("contours fins ignorés :", e && e.message); mask2 = mask; } }
+  if (MATTING && process.env.DET_AFFINER !== "0") { try { mask2 = MATTING.affinerMasque(rgb, W, H, mask); } catch (e) { console.error("contours fins ignorés :", e && e.message); mask2 = mask; } }
   // « masque seul » : on renvoie juste le masque gris (≈ 30 à 80 Ko au lieu de 2 à 3 Mo) ; le téléphone a déjà la photo
   if (masque) return sharp(mask2, { raw: { width: W, height: H, channels: 1 } }).png({ compressionLevel: 9 }).toBuffer();
   let rgb2 = rgb;
-  if (portrait && affiner && MATTING && mask2 !== mask) { try { rgb2 = MATTING.decontaminer(rgb, W, H, mask2); } catch (e) { rgb2 = rgb; } }
+  if (MATTING && mask2 !== mask) { try { rgb2 = MATTING.decontaminer(rgb, W, H, mask2); } catch (e) { rgb2 = rgb; } }
   const rgba = Buffer.alloc(W * H * 4);
   for (let i = 0; i < W * H; i++) { rgba[i * 4] = rgb2[i * 3]; rgba[i * 4 + 1] = rgb2[i * 3 + 1]; rgba[i * 4 + 2] = rgb2[i * 3 + 2]; rgba[i * 4 + 3] = mask2[i]; }
   return sharp(rgba, { raw: { width: W, height: H, channels: 4 } }).png({ compressionLevel: 6 }).toBuffer();
@@ -156,7 +156,7 @@ http.createServer((req, res) => {
       const lang = /^[a-z]{2}$/.test(String(b && b.lang || "")) ? String(b.lang) : "fr", t0 = Date.now();
       if (!ocr) return GRAM.corriger(b && b.texte, lang).then((c) => { console.log("correction ok (" + c.length + ")", Date.now() - t0, "ms"); send(res, 200, { ok: true, c }); }).catch((e) => send(res, e && /langue_non_geree|texte_vide/.test(e.message) ? 422 : 502, { erreur: String(e && e.message || "echec").slice(0, 40) }));
       const img = Buffer.from(String(b && b.image || ""), "base64"); if (img.length < 500) return send(res, 400, { erreur: "image_invalide" });
-      queue(() => Promise.race([SCANNER.lireTexte(img, lang), new Promise((_, r) => setTimeout(() => r(new Error("delai")), 60000))]))
+      queue(() => Promise.race([SCANNER.lireTexte(img, lang, undefined, haveU2() ? maskPapier : null), new Promise((_, r) => setTimeout(() => r(new Error("delai")), 60000))]))
         .then((r) => { console.log("lecture ok (" + r.mots + " mots, confiance " + r.conf + ")", Date.now() - t0, "ms"); send(res, 200, { ok: true, texte: r.texte, mots: r.mots, conf: r.conf, mode: r.mode }); })
         .catch((e) => { console.error("lecture erreur", e && e.message); send(res, 500, { erreur: "echec" }); });
     });
