@@ -23,6 +23,34 @@ function run(args, ms, env) {
   return new Promise((res, rej) => execFile(SOFFICE, args, { timeout: ms, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...env, HOME: TMP } }, (e, so, se) => e ? rej(new Error(e.killed ? "delai" : "echec")) : res(so)));
 }
 
+
+// Excel : les feuilles larges ne doivent pas être coupées en plusieurs pages ; on règle « ajuster à la largeur d'une page » dans chaque feuille (python3 est présent sur Ubuntu)
+const AJUSTER = String.raw`
+import sys, zipfile, re
+src, dst = sys.argv[1], sys.argv[2]
+zi = zipfile.ZipFile(src); zo = zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED)
+PS = '<pageSetup paperSize="9" fitToWidth="1" fitToHeight="0" orientation="landscape"/>'
+for it in zi.infolist():
+    data = zi.read(it.filename)
+    if re.match(r"xl/worksheets/[^/]+\.xml$", it.filename):
+        x = data.decode("utf-8")
+        if "fitToPage" not in x:
+            if re.search(r"<sheetPr\b[^>]*/>", x): x = re.sub(r"<sheetPr\b([^>]*?)/>", r'<sheetPr\1><pageSetUpPr fitToPage="1"/></sheetPr>', x, 1)
+            elif "<pageSetUpPr" in x: x = x.replace("<pageSetUpPr", '<pageSetUpPr fitToPage="1"', 1)
+            elif re.search(r"<sheetPr\b[^>]*>", x): x = re.sub(r"(<sheetPr\b[^>]*>)", r'\1<pageSetUpPr fitToPage="1"/>', x, 1)
+            else: x = re.sub(r"(<worksheet\b[^>]*>)", r'\1<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>', x, 1)
+        x = re.sub(r"<pageSetup\b[^>]*/>", "", x)
+        if "<pageMargins" in x: x = re.sub(r"(<pageMargins\b[^>]*/>)", lambda m: m.group(1) + PS, x, 1)
+        else:
+            pm = '<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/>' + PS
+            m = re.search(r"<(headerFooter|rowBreaks|colBreaks|drawing|legacyDrawing|tableParts|extLst)\b", x)
+            x = x[:m.start()] + pm + x[m.start():] if m else x.replace("</worksheet>", pm + "</worksheet>")
+        data = x.encode("utf-8")
+    zo.writestr(it, data)
+zo.close()
+`;
+async function ajusterXlsx(src) { const dst = src + ".fit.xlsx"; try { await new Promise((res, rej) => execFile("python3", ["-I", "-c", AJUSTER, src, dst], { timeout: 20000 }, (e) => e ? rej(e) : res())); fs.renameSync(dst, src); } catch (_) { try { fs.unlinkSync(dst); } catch (__) {} } }
+
 async function enPdf(buf, ext, ms) {
   ext = String(ext || "").toLowerCase().replace(/^\./, "");
   if (!EXT.includes(ext)) throw new Error("format_non_gere");
@@ -32,6 +60,7 @@ async function enPdf(buf, ext, ms) {
   try {
     const src = path.join(dir, "document." + ext);
     fs.writeFileSync(src, buf);
+    if (ext === "xlsx") await ajusterXlsx(src);
     await run(["-env:UserInstallation=file://" + prof, "--headless", "--norestore", "--nolockcheck", "--nodefault", "--nologo", "--convert-to", "pdf", "--outdir", dir, src], ms || 90000, {});
     const out = path.join(dir, "document.pdf");
     if (!fs.existsSync(out)) throw new Error("echec");

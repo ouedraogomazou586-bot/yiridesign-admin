@@ -143,7 +143,7 @@ EOF
     [ "$(id -u)" = 0 ] || { echo "À lancer en root."; exit 1; }
     echo "Installation de la conversion Word / Excel / PowerPoint → PDF (LibreOffice, environ 400 Mo)…"
     apt-get update -y >/dev/null 2>&1 || true
-    apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc libreoffice-impress fonts-liberation fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea || { echo "ERREUR : LibreOffice n'a pas pu s'installer."; exit 1; }
+    apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc libreoffice-impress fonts-liberation fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea fonts-noto-core fonts-noto-cjk || { echo "ERREUR : LibreOffice n'a pas pu s'installer."; exit 1; }
     for f in detourage.js scanner.js grammaire.js matting.js convertir.js; do curl -fsSL "$RAW/$f" -o "$D/$f.new" && mv "$D/$f.new" "$D/$f" || { echo "ERREUR : $f non téléchargé."; exit 1; }; done
     chown yirirelais "$D"/*.js 2>/dev/null || true
     systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
