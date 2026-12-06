@@ -28,6 +28,7 @@ function run(args, ms, env) {
 const AJUSTER = String.raw`
 import sys, zipfile, re
 src, dst = sys.argv[1], sys.argv[2]
+strip = len(sys.argv) > 3
 zi = zipfile.ZipFile(src); zo = zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED)
 PS = '<pageSetup paperSize="9" fitToWidth="1" fitToHeight="0" orientation="landscape"/>'
 for it in zi.infolist():
@@ -40,6 +41,7 @@ for it in zi.infolist():
             elif re.search(r"<sheetPr\b[^>]*>", x): x = re.sub(r"(<sheetPr\b[^>]*>)", r'\1<pageSetUpPr fitToPage="1"/>', x, 1)
             else: x = re.sub(r"(<worksheet\b[^>]*>)", r'\1<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>', x, 1)
         x = re.sub(r"<pageSetup\b[^>]*/>", "", x)
+        if strip: x = re.sub(r"<headerFooter\b[^>]*/>|<headerFooter\b.*?</headerFooter>", "", x, flags=re.S)
         if "<pageMargins" in x: x = re.sub(r"(<pageMargins\b[^>]*/>)", lambda m: m.group(1) + PS, x, 1)
         else:
             pm = '<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/>' + PS
@@ -49,20 +51,28 @@ for it in zi.infolist():
     zo.writestr(it, data)
 zo.close()
 `;
-async function ajusterXlsx(src) { const dst = src + ".fit.xlsx"; try { await new Promise((res, rej) => execFile("python3", ["-I", "-c", AJUSTER, src, dst], { timeout: 20000 }, (e) => e ? rej(e) : res())); fs.renameSync(dst, src); } catch (_) { try { fs.unlinkSync(dst); } catch (__) {} } }
+async function ajusterXlsx(src, sansEntete) { const dst = src + ".fit.xlsx"; try { await new Promise((res, rej) => execFile("python3", ["-I", "-c", AJUSTER, src, dst, ...(sansEntete ? ["strip"] : [])], { timeout: 20000 }, (e) => e ? rej(e) : res())); fs.renameSync(dst, src); } catch (_) { try { fs.unlinkSync(dst); } catch (__) {} } }
 
 async function enPdf(buf, ext, ms) {
   ext = String(ext || "").toLowerCase().replace(/^\./, "");
   if (!EXT.includes(ext)) throw new Error("format_non_gere");
-  if (!Buffer.isBuffer(buf) || buf.length < 100 || !typeOk(ext, buf)) throw new Error("fichier_invalide");
+  if (!Buffer.isBuffer(buf) || buf.length < (ext === "txt" || ext === "csv" ? 2 : 100) || !typeOk(ext, buf)) throw new Error("fichier_invalide");
   const id = crypto.randomBytes(8).toString("hex"), dir = path.join(TMP, "yiri-pdf-" + id), prof = path.join(TMP, "yiri-lo-" + id);
   fs.mkdirSync(dir, { recursive: true });
   try {
     const src = path.join(dir, "document." + ext);
     fs.writeFileSync(src, buf);
-    if (ext === "xlsx") await ajusterXlsx(src);
-    await run(["-env:UserInstallation=file://" + prof, "--headless", "--norestore", "--nolockcheck", "--nodefault", "--nologo", "--convert-to", "pdf", "--outdir", dir, src], ms || 90000, {});
-    const out = path.join(dir, "document.pdf");
+    const base = ["-env:UserInstallation=file://" + prof, "--headless", "--norestore", "--nolockcheck", "--nodefault", "--nologo"];
+    let from = src;
+    if (["csv", "xls", "ods"].includes(ext)) { // tableurs : d'abord en .xlsx (séparateur et accents bien lus), pour pouvoir ajuster la largeur de page
+      let inf = [];
+      if (ext === "csv") { const t = buf.slice(0, 4000).toString("utf8").split("\n")[0] || "", n = (c) => t.split(c).length - 1, sep = n("\t") > n(";") && n("\t") > n(",") ? "9" : n(";") > n(",") ? "59" : "44"; inf = ["--infilter=CSV:" + sep + ",34,76,1,,0,false,true,false,false"]; }
+      const conv = path.join(dir, "conv"); fs.mkdirSync(conv, { recursive: true });
+      try { await run([...base, ...inf, "--convert-to", "xlsx", "--outdir", conv, src], ms || 90000, {}); const x = path.join(conv, "document.xlsx"); if (fs.existsSync(x) && fs.statSync(x).size > 100) { from = path.join(dir, "tableur.xlsx"); fs.renameSync(x, from); } } catch (_) {}
+    }
+    if (from.endsWith(".xlsx")) await ajusterXlsx(from, from !== src && from.endsWith("tableur.xlsx"));
+    await run([...base, "--convert-to", "pdf", "--outdir", dir, from], ms || 90000, {});
+    const out = path.join(dir, path.basename(from).replace(/\.[^.]+$/, "") + ".pdf");
     if (!fs.existsSync(out)) throw new Error("echec");
     const pdf = fs.readFileSync(out);
     if (pdf.length < 200 || pdf.slice(0, 4).toString("latin1") !== "%PDF") throw new Error("echec");
