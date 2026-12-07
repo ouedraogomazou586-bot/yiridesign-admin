@@ -1,5 +1,5 @@
 // GEMINI 3/4 : appel à Gemini pour le texte (accroche, améliorer, texte de voix off)
-import { avecSecours, CHAINE_TEXTE } from "./modeles.ts";
+import { avecSecours, CHAINE_TEXTE, reglagesTexte } from "./modeles.ts";
 import { buildScriptPrompt, cleanScript, buildImprovePrompt, cleanImprove, buildTextPrompt } from "./gemini_2_prompts.ts";
 
 async function geminiTexte(system: string, user: string, maxTokens: number): Promise<string> {
@@ -9,7 +9,7 @@ async function geminiTexte(system: string, user: string, maxTokens: number): Pro
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: user }] }],
-      generationConfig: { maxOutputTokens: maxTokens, temperature: 0.8, thinkingConfig: { thinkingBudget: 0 } },
+      generationConfig: { ...reglagesTexte(model, maxTokens), temperature: 0.8 },
     }),
   }), (r) => r.json(), "fournisseur_texte_");
   const t = (j?.candidates?.[0]?.content?.parts || []).map((x: any) => x?.text || "").join("").trim();

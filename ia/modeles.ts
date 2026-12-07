@@ -5,9 +5,18 @@
 
 const unique = (l: (string | undefined)[]) => [...new Set(l.filter((x): x is string => !!x))];
 
-export const CHAINE_TEXTE = () => unique([Deno.env.get("IA_TEXT_MODEL"), "gemini-2.5-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]);
+export const CHAINE_TEXTE = () => unique([Deno.env.get("IA_TEXT_MODEL"), "gemini-3.5-flash-lite", "gemini-3.8-flash"]);
 export const CHAINE_IMAGE = () => unique([Deno.env.get("IA_IMAGE_MODEL"), "gemini-2.5-flash-image", "gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1"]);
-export const CHAINE_VOIX_SECOURS = () => unique(["gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"]);
+export const CHAINE_VOIX_SECOURS = () => unique(["gemini-3.8-flash-lite-tts"]);
+
+// Le réglage de « réflexion » dépend du modèle : la génération 2.5 lit thinkingBudget, la 3.x lit thinkingLevel.
+// La réflexion compte dans maxOutputTokens : on ajoute une marge quand elle ne peut pas être au minimum.
+export function reglagesTexte(modele: string, maxTokens: number) {
+  if (modele.startsWith("gemini-2.5-")) return { maxOutputTokens: maxTokens, thinkingConfig: { thinkingBudget: 0 } };
+  if (/^gemini-3\.\d+-flash-lite/.test(modele)) return { maxOutputTokens: maxTokens, thinkingConfig: { thinkingLevel: "minimal" } };
+  if (/^gemini-3\.\d+-flash/.test(modele)) return { maxOutputTokens: maxTokens + 1000, thinkingConfig: { thinkingLevel: "low" } };
+  return { maxOutputTokens: maxTokens + 1000 };   // autre modèle (secret IA_TEXT_MODEL) : réglage par défaut de Google
+}
 
 // Statuts qui veulent dire « ce modèle n'existe plus ou n'est plus accessible » : on passe au suivant.
 export const MODELE_PERDU = (status: number) => status === 404 || status === 403 || status === 410;
