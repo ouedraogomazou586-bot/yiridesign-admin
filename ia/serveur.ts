@@ -124,7 +124,7 @@ export async function pdf(p: any) {
   if (!url || !rk) throw new Error("fournisseur_non_configure");
   const f = String(p?.fichier || "").replace(/^data:[^,]+,/, "");
   const n = b64ToBytes(f).length;
-  if (n < 100 || n > 5_500_000) throw new Error("fichier_invalide");
+  if (n < 2 || n > 5_500_000) throw new Error("fichier_invalide");   // un petit .txt ou .csv est valide ; le serveur rejette lui-même les vrais fichiers cassés (422)
   const ext = String(p?.ext || "").toLowerCase().replace(/[^a-z]/g, "").slice(0, 5);
   const r = await fetch(url.replace(/\/+$/, "") + "/pdf", {
     method: "POST", headers: { "x-relay-key": rk, "Content-Type": "application/json" },
