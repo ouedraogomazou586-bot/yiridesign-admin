@@ -301,20 +301,67 @@ function nettoyer(rgb, w, h, rendu) {
     let s = (v - lo) / Math.max(60, wp - lo); s = s < 0 ? 0 : s > 1 ? 1 : s;
     const sm = s * s * (3 - 2 * s); lut[v] = 249 * (s * 0.7 + sm * 0.3); // courbe en S douce : texte plus noir, papier blanc
   }
+  // luminosité finale de chaque pixel (courbe), puis nettoyage des plis, des bords sombres et des petites taches isolées
+  const NY = new Float32Array(N), K = new Float32Array(N); // K : force du blanchiment (0 à 1), sert aussi à retirer la couleur
+  for (let i = 0; i < N; i++) { const yy = Y[i], v0 = yy | 0; NY[i] = lut[v0] + (lut[Math.min(255, v0 + 1)] - lut[v0]) * (yy - v0); }
+  { // plis et ombres légères : les gris clairs, neutres et DOUX (larges, sans bord net) deviennent blancs ; les traits fins (stylo, crayon) et l'encre ne bougent pas
+    const eW = Math.max(6, 0.03 * Math.min(w, h)), r = 5;
+    const sm = (t) => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
+    const pass = (src, dst, horiz, mx) => { // maximum ou minimum glissant sur 11 px (carré séparable)
+      const len = horiz ? w : h, cnt = horiz ? h : w, st1 = horiz ? 1 : w, st2 = horiz ? w : 1;
+      for (let q = 0; q < cnt; q++) { const base = q * st2; for (let p = 0; p < len; p++) { let v = mx ? -1 : 999; const a0 = Math.max(0, p - r), a1 = Math.min(len - 1, p + r); for (let k = a0; k <= a1; k++) { const t = src[base + k * st1]; if (mx ? t > v : t < v) v = t; } dst[base + p * st1] = v; } }
+    };
+    const t1 = new Float32Array(N), t2 = new Float32Array(N), mb = new Float32Array(N);
+    pass(NY, t1, true, true); pass(t1, t2, false, true); pass(t2, t1, true, false); pass(t1, mb, false, false); // fermeture : retire les traits sombres plus fins que 11 px, garde les plis larges
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x, l = NY[i], o = i * 3, c = mb[i] - l; // c grand = trait fin sombre (stylo, crayon) ; c petit = pli ou ombre large
+      const mx = Math.max(C[o], C[o + 1], C[o + 2]), mn = Math.min(C[o], C[o + 1], C[o + 2]), sat = mx > 0 ? (mx - mn) / mx : 0;
+      const col = Math.max(0.15, 1 - Math.max(0, sat - 0.18) / 0.25); // un stylo bleu, un tampon : on n'y touche presque pas
+      const doux = 1 - sm((c - 10) / 25);
+      let st = sm((l - 150) / 50) * doux;
+      const ed = Math.min(x, w - 1 - x, y, h - 1 - y) / eW;
+      if (ed < 1) st = Math.max(st, (1 - ed) * sm((l - 120) / 60) * (1 - sm((c - 12) / 22))); // bords : bandes d'ombre au bord de la page
+      st *= col; K[i] = st; NY[i] = l + (249 - l) * st;
+    }
+  }
+  { // petites taches isolées (points, éclaboussures) loin de tout texte : effacées. Un point près d'une lettre reste.
+    const f = 3, sw = Math.ceil(w / f), sh = Math.ceil(h / f), sb = new Uint8Array(sw * sh);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (NY[y * w + x] < 135) sb[((y / f) | 0) * sw + ((x / f) | 0)] = 1;
+    const lab = new Int32Array(sw * sh).fill(-1), comps = [], st = [];
+    for (let s0 = 0; s0 < sw * sh && comps.length <= 4000; s0++) {
+      if (!sb[s0] || lab[s0] >= 0) continue;
+      const id = comps.length, c = { x0: sw, y0: sh, x1: 0, y1: 0, a: 0 }; st.length = 0; st.push(s0); lab[s0] = id;
+      while (st.length) { const p = st.pop(), px = p % sw, py = (p / sw) | 0; c.a++; if (px < c.x0) c.x0 = px; if (px > c.x1) c.x1 = px; if (py < c.y0) c.y0 = py; if (py > c.y1) c.y1 = py;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const qx = px + dx, qy = py + dy; if (qx < 0 || qy < 0 || qx >= sw || qy >= sh) continue; const q = qy * sw + qx; if (sb[q] && lab[q] < 0) { lab[q] = id; st.push(q); } } }
+      comps.push(c);
+    }
+    if (comps.length && comps.length <= 4000) {
+      const mxd = Math.ceil(0.02 * w / f), R = Math.ceil(0.06 * w / f), gros = Math.ceil(0.012 * w / f);
+      const big = (d) => d.x1 - d.x0 + 1 > gros || d.y1 - d.y0 + 1 > gros; // traits de lettre ou de dessin
+      for (let a1 = 0; a1 < comps.length; a1++) {
+        const c = comps[a1]; if (big(c) && (c.x1 - c.x0 + 1 > mxd || c.y1 - c.y0 + 1 > mxd)) continue;
+        let seul = true, voisins = 0;
+        for (let b1 = 0; b1 < comps.length && seul; b1++) { if (b1 === a1) continue; const d = comps[b1]; if (d.x1 >= c.x0 - R && d.x0 <= c.x1 + R && d.y1 >= c.y0 - R && d.y0 <= c.y1 + R) { if (big(d)) seul = false; else if (++voisins >= 4) seul = false; } }
+        if (!seul) continue;
+        const X0 = Math.max(0, (c.x0 - 1) * f), X1 = Math.min(w - 1, (c.x1 + 2) * f), Y1 = Math.min(h - 1, (c.y1 + 2) * f);
+        for (let y = Math.max(0, (c.y0 - 1) * f); y <= Y1; y++) for (let x = X0; x <= X1; x++) { const i = y * w + x; if (NY[i] < 249) { NY[i] = 249; K[i] = 1; } }
+      }
+    }
+  }
   const out = Buffer.alloc(N * (rendu === "couleur" ? 3 : 1));
   if (rendu === "nb") {
-    const hh = new Uint32Array(256); for (let i = 0; i < N; i++) hh[Math.round(lut[Y[i] | 0])]++;
+    const hh = new Uint32Array(256); for (let i = 0; i < N; i++) hh[Math.round(NY[i])]++;
     let sum = 0; for (let t = 0; t < 256; t++) sum += t * hh[t]; let sB = 0, wB = 0, mx = -1, th = 128;
     for (let t = 0; t < 256; t++) { wB += hh[t]; if (!wB) continue; const wF = N - wB; if (!wF) break; sB += t * hh[t]; const mB = sB / wB, mF = (sum - sB) / wF, bv = wB * wF * (mB - mF) * (mB - mF); if (bv > mx) { mx = bv; th = t; } }
     th = Math.min(200, Math.round(th * 1.08));
-    for (let i = 0; i < N; i++) out[i] = lut[Y[i] | 0] > th ? 255 : 0;
+    for (let i = 0; i < N; i++) out[i] = NY[i] > th ? 255 : 0;
     return { data: out, channels: 1 };
   }
-  if (rendu === "gris") { for (let i = 0; i < N; i++) out[i] = lut[Y[i] | 0] + 0.5; return { data: out, channels: 1 }; }
+  if (rendu === "gris") { for (let i = 0; i < N; i++) out[i] = NY[i] + 0.5; return { data: out, channels: 1 }; }
   for (let i = 0; i < N; i++) { // courbe sur la luminosité ; les couleurs (stylo bleu, tampons) gardent leur teinte, le papier devient neutre
-    const o = i * 3, yy = Y[i], ny = lut[yy | 0] + (lut[Math.min(255, (yy | 0) + 1)] - lut[yy | 0]) * (yy - (yy | 0)), f = yy > 1 ? Math.min(4, ny / yy) : 1;
-    const sat = yy > 190 ? Math.max(0.5, 1 - (yy - 190) / 65 * 0.5) : 1; // le papier clair perd ses reflets de couleur
-    for (let c = 0; c < 3; c++) { const v = yy + (C[o + c] - yy) * sat; out[o + c] = Math.max(0, Math.min(255, (yy + (v - yy) * 1) * f + 0.5)); }
+    const o = i * 3, yy = Y[i], ny = NY[i], f = yy > 1 ? Math.min(4, ny / yy) : 1;
+    const sat = (yy > 190 ? Math.max(0.5, 1 - (yy - 190) / 65 * 0.5) : 1) * (1 - K[i] * 0.85); // le papier clair et les zones blanchies perdent leurs reflets de couleur
+    for (let c = 0; c < 3; c++) { const v = yy + (C[o + c] - yy) * sat; out[o + c] = Math.max(0, Math.min(255, v * f + 0.5)); }
   }
   return { data: out, channels: 3 };
 }
