@@ -80,6 +80,21 @@ function factBlock(u){if(!u)return '<h2>🧾 Factures (30 jours)</h2><p class="m
   +(u.affiche?'<h2>🎨 Affiche en 1 geste (30 jours)</h2>'+funnel(u.affiche,'Packs / lots d\'affiches créés : <b>'+(u.aff_lots||0)+'</b>.')+'<h2>Types d\'affiche choisis</h2>'+bars(nm(u.aff_types,{promo:"Promo / produits",resto:"Restaurant / menu",mariage:"Mariage",bapteme:"Baptême, naissance, anniversaire",deces:"Décès",event:"Soirée, concert, église"}),"nom","n")+'<h2>Modèles préférés</h2>'+bars(u.aff_modeles||[],"nom","n"):'')
   +'<h2>📚 Mes ventes</h2><p>Relances lancées : <b>'+(V.relances||0)+'</b> · Exports Excel : <b>'+(V.excel||0)+'</b> · Changements payé / impayé : <b>'+(V.paye||0)+'</b></p>';}
 /* v363 : statistiques d'utilisation (30 derniers jours) */
+/* v-admin : cadres officiels par fête et par année (sql/cadres_fetes.sql) */
+var CAD_FETES=["11 Décembre","Tabaski","Ramadan (Aïd el-Fitr)","Noël","Pâques","Autre"];
+function cadreForm(){return '<div class="cadform"><select id="cd_f">'+CAD_FETES.map(function(f){return '<option>'+esc(f)+'</option>'}).join('')+'</select> '
+ +'<input id="cd_a" type="number" value="'+(new Date().getFullYear())+'" placeholder="Année"> '
+ +'<label>Début <input id="cd_d" type="date"></label> <label>Fin <input id="cd_e" type="date"></label> '
+ +'<input id="cd_i" type="file" accept="image/*"> <button onclick="cadreAdd()">Ajouter ce cadre</button><p class="mu" id="cd_m"></p></div>';}
+async function loadCadres(){var b=$("cadres");if(!b)return;var r=await sb.rpc("admin_cadres_list");
+ if(r.error){b.innerHTML='<p class="mu">Non disponible : exécute cadres_fetes.sql dans Supabase ('+esc(r.error.message)+')</p>';return;}
+ var L=r.data||[];b.innerHTML=cadreForm()+(L.length?L.map(function(x){return '<div class="cd"><img src="'+x.image+'" style="width:60px;border-radius:6px"><span>'+esc(x.fete)+' '+x.annee+' · '+esc(x.debut)+' → '+esc(x.fin)+'</span> <button class="sec" onclick="cadreDel('+x.id+')">Supprimer</button></div>'}).join(''):'<p class="mu">Aucun cadre enregistré.</p>');}
+function cadreImg(file,cb){var im=new Image();im.onload=function(){var k=Math.min(1,1080/im.width),c=document.createElement("canvas");c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext("2d").drawImage(im,0,0,c.width,c.height);cb(c.toDataURL("image/webp",0.88));};im.onerror=function(){cb(null)};im.src=URL.createObjectURL(file);}
+window.cadreAdd=function(){var m=$("cd_m");var f=$("cd_f").value,a=+$("cd_a").value,d=$("cd_d").value,e=$("cd_e").value,fl=$("cd_i").files[0];
+ if(!a||!d||!e||!fl){m.textContent="Remplis la fête, l'année, les deux dates et choisis l'image.";return;}
+ m.textContent="Enregistrement…";cadreImg(fl,function(img){if(!img){m.textContent="Image illisible.";return;}
+  sb.rpc("admin_cadre_add",{p_fete:f,p_annee:a,p_debut:d,p_fin:e,p_image:img}).then(function(r){if(r.error){m.textContent="Erreur : "+r.error.message;return;}loadCadres();});});};
+window.cadreDel=function(id){if(!confirm("Supprimer ce cadre ?"))return;sb.rpc("admin_cadre_del",{p_id:id}).then(function(r){if(r.error){alert(r.error.message);return;}loadCadres();});};
 /* v-admin : statistiques des fêtes (sql/fete_stats.sql) */
 /* v-admin : vidéos publicitaires créées (sql/video_stats.sql) */
 function videoBlock(v){if(!v)return '<p class="mu">Pour voir les vidéos publicitaires : exécute video_stats.sql dans Supabase.</p>';var t=v.totaux||{};
@@ -176,7 +191,7 @@ async function load(){
  /* faux utilisateurs (robots) : supprimés automatiquement, sans rien afficher */
  if(Date.now()-AUTO_DEL>60000&&!R[2].error){var fk=(R[2].data||[]).filter(isFake);if(fk.length){AUTO_DEL=Date.now();var rd=await sb.rpc("admin_delete_devices",{p_ids:fk.map(function(x){return x.id})});if(!rd.error)return load();}}
  var s=r.data,s2=ok(1),dv=ok(2),pc=ok(3),al=ok(4),us6=ok(5),dd=ok(7),fe=ok(8),gh=R[9],vd=ok(10);window.UFACT=ok(6);
- var dlN=dd?dd.total:(gh?gh.total:null);
+ setTimeout(loadCadres,0);var dlN=dd?dd.total:(gh?gh.total:null);
  var goal=+(function(){try{return localStorage.getItem('goal')}catch(e){return 0}})()||1000;
  var nj=s.nouveaux_par_jour||[],npays=pc?pc.filter(function(x){return x.pays!=="??"}).length:null;
  var big=Math.max(s.total,dlN||0);
@@ -195,6 +210,7 @@ async function load(){
  (s2?'':'<p class="mu">Pour voir les nouveaux et la fidélité : exécute admin2.sql dans Supabase.</p>')+
  topPays(pc)+
  dlBlock(dd,gh)+
+ '<details class="dt" open><summary>🖼 Cadres officiels (fêtes)</summary><div id="cadres"><p class="mu">Chargement…</p></div></details>'+
  opt('Services les plus utilisés',s.services,"nom","n")+
  (s2?opt('Services (7 derniers jours)',s2.services_7j,'nom','n')+opt('Formats exportés',s2.formats,'nom','n')+(s2.exports_par_jour&&s2.exports_par_jour.length?'<h2>Exports par jour (14 j)</h2>'+dayBars(s2.exports_par_jour):''):'')+
  '<details class="dt"><summary>📈 Utilisation détaillée (30 jours)</summary>'+usageBlock(us6)+'</details>'+
