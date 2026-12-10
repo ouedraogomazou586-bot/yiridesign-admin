@@ -81,6 +81,13 @@ function factBlock(u){if(!u)return '<h2>🧾 Factures (30 jours)</h2><p class="m
   +'<h2>📚 Mes ventes</h2><p>Relances lancées : <b>'+(V.relances||0)+'</b> · Exports Excel : <b>'+(V.excel||0)+'</b> · Changements payé / impayé : <b>'+(V.paye||0)+'</b></p>';}
 /* v363 : statistiques d'utilisation (30 derniers jours) */
 /* v-admin : statistiques des fêtes (sql/fete_stats.sql) */
+/* v-admin : vidéos publicitaires créées (sql/video_stats.sql) */
+function videoBlock(v){if(!v)return '<p class="mu">Pour voir les vidéos publicitaires : exécute video_stats.sql dans Supabase.</p>';var t=v.totaux||{};
+ var c=function(n,l){return '<div class="c"><div class="n">'+nb(n||0)+'</div><div class="l">'+l+'</div></div>'};
+ return '<div class="grid">'+c(t.videos,'Vidéos créées (30 j)')+c(t.personnes,'Personnes')+'</div>'
+  +'<h2>Par type</h2>'+bars((v.par_mode||[]).map(function(x){return {nom:x.nom,n:x.n}}),"nom","n")
+  +'<h2>Par modèle</h2>'+bars((v.par_modele||[]).map(function(x){return {nom:x.nom,n:x.n}}),"nom","n")
+  +'<h2>Par jour</h2>'+bars((v.par_jour||[]).map(function(x){return {nom:String(x.jour),n:x.n}}),"nom","n");}
 function feteBlock(f){if(!f)return '<p class="mu">Pour voir les fêtes : exécute fete_stats.sql dans Supabase.</p>';var t=f.totaux||{};
  var c=function(n,l){return '<div class="c"><div class="n">'+nb(n||0)+'</div><div class="l">'+l+'</div></div>'};
  return '<div class="grid">'+c(t.personnes,'Personnes (30 j)')+c(t.venues_par_lien,'Venues par le lien')+c(t.affiches,'Affiches créées')+c(t.videos,'Vidéos créées')+c(t.videos_h264,'Vidéos compatibles statut')+c(t.formats_carres,'Formats carrés')+c(t.partages_statut,'Partages statut WhatsApp')+c(t.partages_facebook,'Partages Facebook')+c(t.invitations_whatsapp,'Invitations WhatsApp')+'</div>'
@@ -162,13 +169,13 @@ function opt(t,a,k,v){return a&&a.length?'<h2>'+t+'</h2>'+bars(a,k,v):'';}
 var AUTO_DEL=0;
 async function load(){
  $("body").innerHTML='<p class="mu">Chargement…</p>';
- var R=await Promise.all(["admin_stats","admin_stats2","admin_devices","admin_countries","admin_alerts","admin_usage","admin_usage_fact","admin_downloads","admin_fete_stats"].map(function(n){return sb.rpc(n).then(function(x){return x},function(e){return {error:{message:String(e&&e.message||e)}}})}).concat([getDl()]));
+ var R=await Promise.all(["admin_stats","admin_stats2","admin_devices","admin_countries","admin_alerts","admin_usage","admin_usage_fact","admin_downloads","admin_fete_stats","admin_video_stats"].map(function(n){return sb.rpc(n).then(function(x){return x},function(e){return {error:{message:String(e&&e.message||e)}}})}).concat([getDl()]));
  var r=R[0];
  if(r.error){ if(/refuse/.test(r.error.message)){$("body").innerHTML='<p class="msg">Ce compte n\'est pas administrateur.</p>'}else{$("body").innerHTML='<p class="msg">Erreur : '+esc(r.error.message)+'</p>'}return}
  function ok(i){return R[i].error?null:R[i].data}
  /* faux utilisateurs (robots) : supprimés automatiquement, sans rien afficher */
  if(Date.now()-AUTO_DEL>60000&&!R[2].error){var fk=(R[2].data||[]).filter(isFake);if(fk.length){AUTO_DEL=Date.now();var rd=await sb.rpc("admin_delete_devices",{p_ids:fk.map(function(x){return x.id})});if(!rd.error)return load();}}
- var s=r.data,s2=ok(1),dv=ok(2),pc=ok(3),al=ok(4),us6=ok(5),dd=ok(7),fe=ok(8),gh=R[9];window.UFACT=ok(6);
+ var s=r.data,s2=ok(1),dv=ok(2),pc=ok(3),al=ok(4),us6=ok(5),dd=ok(7),fe=ok(8),gh=R[9],vd=ok(10);window.UFACT=ok(6);
  var dlN=dd?dd.total:(gh?gh.total:null);
  var goal=+(function(){try{return localStorage.getItem('goal')}catch(e){return 0}})()||1000;
  var nj=s.nouveaux_par_jour||[],npays=pc?pc.filter(function(x){return x.pays!=="??"}).length:null;
@@ -192,6 +199,7 @@ async function load(){
  (s2?opt('Services (7 derniers jours)',s2.services_7j,'nom','n')+opt('Formats exportés',s2.formats,'nom','n')+(s2.exports_par_jour&&s2.exports_par_jour.length?'<h2>Exports par jour (14 j)</h2>'+dayBars(s2.exports_par_jour):''):'')+
  '<details class="dt"><summary>📈 Utilisation détaillée (30 jours)</summary>'+usageBlock(us6)+'</details>'+
  '<details class="dt" open><summary>🎉 Fêtes (affiches, partages)</summary>'+feteBlock(fe)+'</details>'+
+ '<details class="dt" open><summary>🎬 Vidéos publicitaires</summary>'+videoBlock(vd)+'</details>'+
  '<h2>Dernières erreurs</h2>'+(s.erreurs.length?s.erreurs.map(function(e){return '<div class="err"><b>'+esc(e.e)+'</b> · '+esc(new Date(e.t).toLocaleString("fr-FR"))+' · '+esc(e.device)+'<br>'+esc(e.d)+'</div>'}).join(""):'<p class="mu">Aucune erreur 🎉</p>')+
  '<details class="dt"><summary>⚙️ Contrôle à distance et message</summary>'+controlBlock(al)+'</details>'+
  '<details class="dt"><summary>🧹 Santé et maintenance</summary><p class="mu">'+(s2?('Dernier signal reçu : '+esc(new Date(s2.dernier_signal).toLocaleString('fr-FR'))+' · Erreurs 7 jours : '+s2.erreurs_7j+' · Base : '+s2.base_mo+' Mo sur '+LIM_MO+' Mo.'):'')+'</p><button class="sec" id="csv">Exporter les chiffres (CSV)</button><p class="mu">'+nb(s.evenements)+' événements enregistrés. Le nettoyage supprime ceux de plus de 90 jours.</p><button class="sec" id="pg">Nettoyer</button></details>'+
