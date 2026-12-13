@@ -213,12 +213,12 @@ function warp(rgb, sw, sh, q, side, asp) {
 
 /* ---------------------------------------------------------------- page propre : ombres effacées, fond blanc, texte net */
 // fond du papier : grande valeur de chaque case (le texte sombre est ignoré). ch = 0,1,2 (couleur) ou -1 (luminosité)
-function grille(rgb, w, h, ch) {
+function grille(rgb, w, h, ch, qq) {
   const cs = Math.max(8, Math.round(Math.max(w, h) / 150)), gw = Math.ceil(w / cs), gh = Math.ceil(h / cs), g = new Float32Array(gw * gh), buf = [];
   for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
     buf.length = 0; const x1 = Math.min(w, (gx + 1) * cs), y1 = Math.min(h, (gy + 1) * cs);
     for (let y = gy * cs; y < y1; y += 2) for (let x = gx * cs; x < x1; x += 2) { const o = (y * w + x) * 3; buf.push(ch < 0 ? 0.299 * rgb[o] + 0.587 * rgb[o + 1] + 0.114 * rgb[o + 2] : rgb[o + ch]); }
-    buf.sort((a, b) => a - b); g[gy * gw + gx] = buf[Math.min(buf.length - 1, Math.floor(buf.length * 0.9))];
+    buf.sort((a, b) => a - b); g[gy * gw + gx] = buf[Math.min(buf.length - 1, Math.floor(buf.length * (qq || 0.9)))];
   }
   return { g, gw, gh, cs };
 }
@@ -239,11 +239,11 @@ function bgAt(F, x, y) { // interpolation bilinéaire de la grille du fond
   return (g[i] * (1 - tx) + g[i + 1] * tx) * (1 - ty) + (g[i + F.gw] * (1 - tx) + g[i + F.gw + 1] * tx) * ty;
 }
 // cases « étrangères » reliées au bord de la page : tissu, table, doigts, main (couleur très différente du papier ou beaucoup plus sombre)
-function etranger(R, ref) {
+function etranger(R, ref, ink) {
   const { gw, gh } = R[0], n = gw * gh, bad = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const r = [R[0].g[i] / ref[0], R[1].g[i] / ref[1], R[2].g[i] / ref[2]], mx = Math.max(r[0], r[1], r[2]), mn = Math.min(r[0], r[1], r[2]);
-    if (mx - mn > 0.2 || (r[0] + r[1] + r[2]) / 3 < 0.55) bad[i] = 1;
+    if ((mx - mn > 0.2 || (r[0] + r[1] + r[2]) / 3 < 0.55) && !(ink && ink[i])) bad[i] = 1; // une case avec de l'écriture (page dans l'ombre) n'est pas de la table
   }
   const seen = new Uint8Array(n), st = [];
   const push = (x, y) => { const i = y * gw + x; if (bad[i] && !seen[i]) { seen[i] = 1; st.push(i); } };
@@ -251,6 +251,19 @@ function etranger(R, ref) {
   while (st.length) { const i = st.pop(), x = i % gw, y = (i - x) / gw; if (x > 0) push(x - 1, y); if (x < gw - 1) push(x + 1, y); if (y > 0) push(x, y - 1); if (y < gh - 1) push(x, y + 1); }
   let cnt = 0; for (let i = 0; i < n; i++) cnt += seen[i];
   if (cnt > n * 0.45) return null; // trop grand : probablement une page très colorée, on ne touche à rien
+  { // une zone « étrangère » qui contient de l'écriture (au moins 6 cases d'écriture à son contact) est du contenu de la page (bandeau de couleur, en-tête, tampon) et non de la table ou du tissu
+    const lab = new Int32Array(n).fill(-1), prot = new Uint8Array(n); let nc = 0;
+    for (let s0 = 0; s0 < n; s0++) {
+      if (!seen[s0] || lab[s0] >= 0) continue;
+      const comp = [s0]; lab[s0] = nc; const vu = new Set();
+      for (let k = 0; k < comp.length; k++) { const i = comp[k], x = i % gw, y = (i - x) / gw;
+        const nb = []; if (x > 0) nb.push(i - 1); if (x < gw - 1) nb.push(i + 1); if (y > 0) nb.push(i - gw); if (y < gh - 1) nb.push(i + gw);
+        for (const j of nb) { if (seen[j] && lab[j] < 0) { lab[j] = nc; comp.push(j); } else if (!seen[j] && ink && ink[j]) vu.add(j); } }
+      if (vu.size >= 6) for (const i of comp) { seen[i] = 0; prot[i] = 1; } // contient / touche de l'écriture : c'est la page
+      nc++;
+    }
+    seen.prot = prot;
+  }
   return seen;
 }
 // taches claires sur le papier (gras, rousseur, jaunissement) : zones larges, chaudes, claires ; les traits d'écriture (fins) disparaissent à l'ouverture
@@ -268,9 +281,48 @@ function nettoyer(rgb, w, h, rendu) {
   const Y0 = grille(rgb, w, h, -1), ord = Array.from(Y0.g.keys()).sort((a, b) => Y0.g[b] - Y0.g[a]).slice(0, Math.max(4, Math.round(n * 0.35)));
   const ref = [0, 1, 2].map((c) => Math.max(90, ord.reduce((s, i) => s + R[c].g[i], 0) / ord.length));
   const refY = 0.299 * ref[0] + 0.587 * ref[1] + 0.114 * ref[2];
-  const bad = etranger(R, ref);
+  const Y10 = grille(rgb, w, h, -1, 0.1), ink = new Uint8Array(n); // case avec de l'encre : le plus sombre (10 %) est très en dessous du clair (90 %)
+  for (let i = 0; i < n; i++) ink[i] = Y0.g[i] > 25 && Y10.g[i] < 0.5 * Y0.g[i] ? 1 : 0;
+  { const i0 = Uint8Array.from(ink), gw1 = Y0.gw, gh1 = Y0.gh; for (let y = 0; y < gh1; y++) for (let x = 0; x < gw1; x++) { if (!i0[y * gw1 + x]) continue; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const xx = x + i, yy = y + j; if (xx >= 0 && yy >= 0 && xx < gw1 && yy < gh1) ink[yy * gw1 + xx] = 1; } } } // les cases voisines de l'écriture comptent aussi (lettres coupées en bordure)
+  { const gw1 = Y0.gw, gh1 = Y0.gh; for (let y = 0; y < gh1; y++) for (let x = 0; x < gw1; x++) if (x < 3 || y < 3 || x >= gw1 - 3 || y >= gh1 - 3) ink[y * gw1 + x] = 0; } // sur le pourtour (3 cases) un fort contraste est le bord de la page contre la table, pas de l'écriture
+  const bad = etranger(R, ref, ink), gh0n = Y0.gh;
   // le fond (luminosité) ignore les cases étrangères ; la balance des blancs est la même partout (plus de taches de couleur)
-  if (bad) for (let i = 0; i < n; i++) if (bad[i]) Y0.g[i] = refY;
+  if (bad) { // cases étrangères : le fond y est reconstruit à partir des cases de page voisines (et non plus d'un blanc fixe)
+    const fil = new Uint8Array(n); let nf = 0; for (let i = 0; i < n; i++) { fil[i] = bad[i] ? 0 : 1; nf += fil[i]; }
+    if (!nf) { for (let i = 0; i < n; i++) if (bad[i]) Y0.g[i] = refY; }
+    else for (let it = 0; it < Y0.gw + Y0.gh; it++) {
+      const add = [];
+      for (let i = 0; i < n; i++) { if (fil[i]) continue; const x = i % Y0.gw, y = (i - x) / Y0.gw; let s2 = 0, c2 = 0;
+        if (x > 0 && fil[i - 1]) { s2 += Y0.g[i - 1]; c2++; } if (x < Y0.gw - 1 && fil[i + 1]) { s2 += Y0.g[i + 1]; c2++; }
+        if (y > 0 && fil[i - Y0.gw]) { s2 += Y0.g[i - Y0.gw]; c2++; } if (y < Y0.gh - 1 && fil[i + Y0.gw]) { s2 += Y0.g[i + Y0.gw]; c2++; }
+        if (c2) add.push([i, s2 / c2]); }
+      if (!add.length) break;
+      for (const [i, v] of add) { Y0.g[i] = v; fil[i] = 1; }
+    }
+  }
+  { // objets (photo, logo, aplat de couleur) : des cases séparées du papier par un saut net de luminosité ne sont PAS du fond.
+    // On reconstruit le fond autour d'elles (au lieu de les ramener au blanc) : elles gardent leur vraie tonalité ; les ombres douces (progressives) restent corrigées.
+    const gw0 = Y0.gw, gh0 = Y0.gh, g0 = Y0.g, ok = new Uint8Array(n), stk = [];
+    for (const i of ord) { ok[i] = 1; stk.push(i); }
+    while (stk.length) {
+      const i = stk.pop(), x = i % gw0, y = (i - x) / gw0, nb = [];
+      if (x > 0) nb.push(i - 1); if (x < gw0 - 1) nb.push(i + 1); if (y > 0) nb.push(i - gw0); if (y < gh0 - 1) nb.push(i + gw0);
+      for (const j of nb) if (!ok[j] && g0[j] > 1 && g0[i] > 1 && Math.abs(Math.log(g0[j] / g0[i])) <= 0.18) { ok[j] = 1; stk.push(j); }
+    }
+    let nok = 0; for (let i = 0; i < n; i++) nok += ok[i];
+    if (nok >= n * 0.5 && nok < n) { // sinon (page presque entièrement image) on ne touche à rien
+      const fill = Uint8Array.from(ok);
+      for (let it = 0; it < gw0 + gh0; it++) {
+        const add = [];
+        for (let i = 0; i < n; i++) { if (fill[i]) continue; const x = i % gw0, y = (i - x) / gw0; let s2 = 0, c2 = 0;
+          if (x > 0 && fill[i - 1]) { s2 += g0[i - 1]; c2++; } if (x < gw0 - 1 && fill[i + 1]) { s2 += g0[i + 1]; c2++; }
+          if (y > 0 && fill[i - gw0]) { s2 += g0[i - gw0]; c2++; } if (y < gh0 - 1 && fill[i + gw0]) { s2 += g0[i + gw0]; c2++; }
+          if (c2) add.push([i, s2 / c2]); }
+        if (!add.length) break;
+        for (const [i, v] of add) { g0[i] = v; fill[i] = 1; }
+      }
+    }
+  }
   const FY = lisser(Y0, 1, 2, 2);
   const M = masqueEtranger(rgb, w, h, ref), ST = masqueTaches(rgb, w, h, ref);
   const Y = new Float32Array(N), C = Buffer.alloc(N * 3), hist = new Uint32Array(256);
@@ -278,7 +330,7 @@ function nettoyer(rgb, w, h, rendu) {
     const o = (y * w + x) * 3, i = y * w + x, bl = Math.max(70, bgAt(FY, x, y)), k = 255 / bl * 1.02;
     let r = rgb[o] * k * refY / ref[0], g = rgb[o + 1] * k * refY / ref[1], b = rgb[o + 2] * k * refY / ref[2];
     if (M) { // doigts, tissu près des bords → blanc (bord adouci)
-      const al = alphaAt(M, x, y);
+      const ci = Math.min(gh0n - 1, (y / Y0.cs) | 0) * Y0.gw + Math.min(Y0.gw - 1, (x / Y0.cs) | 0), al = (ink[ci] || (bad && bad.prot && bad.prot[ci])) ? 0 : alphaAt(M, x, y); // une case avec de l'écriture (page dans l'ombre) n'est pas blanchie
       if (al > 0.02) { const t = Math.min(1, al * 3); r += (255 - r) * t; g += (255 - g) * t; b += (255 - b) * t; }
       const a2 = alphaAt(M, x, y, 2); // halo autour de la main : ombre portée et tons clairs ramenés au blanc (l'encre sombre n'est pas touchée)
       if (a2 > 0.02) { const l = 0.299 * r + 0.587 * g + 0.114 * b, k = a2 * Math.min(1, Math.max(0, (l - 150) / 60)); r += (255 - r) * k; g += (255 - g) * k; b += (255 - b) * k; }
@@ -303,7 +355,17 @@ function nettoyer(rgb, w, h, rendu) {
   }
   // luminosité finale de chaque pixel (courbe), puis nettoyage des plis, des bords sombres et des petites taches isolées
   const NY = new Float32Array(N), K = new Float32Array(N); // K : force du blanchiment (0 à 1), sert aussi à retirer la couleur
-  for (let i = 0; i < N; i++) { const yy = Y[i], v0 = yy | 0; NY[i] = lut[v0] + (lut[Math.min(255, v0 + 1)] - lut[v0]) * (yy - v0); }
+  // encre de couleur (stylo bleu, rouge, tampon) : le point noir ne doit pas la noircir quand le document n'a pas d'encre noire (cahier au stylo bleu)
+  const lut2 = new Float32Array(256), lo2 = Math.min(lo, 10); for (let v = 0; v < 256; v++) {
+    let s2 = (v - lo2) / Math.max(60, wp - lo2); s2 = s2 < 0 ? 0 : s2 > 1 ? 1 : s2;
+    const sm2 = s2 * s2 * (3 - 2 * s2); lut2[v] = 249 * (s2 * 0.7 + sm2 * 0.3);
+  }
+  for (let i = 0; i < N; i++) {
+    const yy = Y[i], v0 = yy | 0, o3 = i * 3, mx = Math.max(C[o3], C[o3 + 1], C[o3 + 2]), mn = Math.min(C[o3], C[o3 + 1], C[o3 + 2]), sat = mx > 0 ? (mx - mn) / mx : 0;
+    const w = sat <= 0.2 ? 0 : sat >= 0.4 ? 1 : (sat - 0.2) / 0.2;
+    const a1 = lut[v0] + (lut[Math.min(255, v0 + 1)] - lut[v0]) * (yy - v0);
+    NY[i] = w ? a1 + (lut2[v0] + (lut2[Math.min(255, v0 + 1)] - lut2[v0]) * (yy - v0) - a1) * w : a1;
+  }
   { // plis et ombres légères : les gris clairs, neutres et DOUX (larges, sans bord net) deviennent blancs ; les traits fins (stylo, crayon) et l'encre ne bougent pas
     const eW = Math.max(6, 0.03 * Math.min(w, h)), r = 5;
     const sm = (t) => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
