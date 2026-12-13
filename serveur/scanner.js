@@ -318,9 +318,9 @@ function nettoyer(rgb, w, h, rendu) {
       const mx = Math.max(C[o], C[o + 1], C[o + 2]), mn = Math.min(C[o], C[o + 1], C[o + 2]), sat = mx > 0 ? (mx - mn) / mx : 0;
       const col = Math.max(0.15, 1 - Math.max(0, sat - 0.18) / 0.25); // un stylo bleu, un tampon : on n'y touche presque pas
       const doux = 1 - sm((c - 10) / 25);
-      let st = sm((l - 150) / 50) * doux;
+      let st = sm((l - 185) / 45) * doux;
       const ed = Math.min(x, w - 1 - x, y, h - 1 - y) / eW;
-      if (ed < 1) st = Math.max(st, (1 - ed) * sm((l - 120) / 60) * (1 - sm((c - 12) / 22))); // bords : bandes d'ombre au bord de la page
+      if (ed < 1) st = Math.max(st, (1 - ed) * sm((l - 160) / 60) * (1 - sm((c - 12) / 22))); // bords : bandes d'ombre au bord de la page
       st *= col; K[i] = st; NY[i] = l + (249 - l) * st;
     }
   }
