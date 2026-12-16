@@ -117,20 +117,23 @@ export const handler = async (req: Request): Promise<Response> => {
   // Le drapeau « play » dans la demande active aussi les moteurs de ton serveur (lecture, correcteur, contours fins) ; sans lui, tout reste comme avant.
   const kg = kindGratuit(kind);
   if (kg && b.payload?.play === true) {
-    const max = limiteJour(kg);
+    const max = limiteJour(kg), gm = kg === "cf_image" ? 0 : Math.max(0, Math.min(100000, Number(Deno.env.get("FREE_PLAFOND_JOUR") || 3000)));
     if (!device) return J({ ok: false, error: "service_non_disponible", debite: false }, 400);
     try {
       const cfg = await rpc("get_ia", {});
       if (cfg?.actif !== true) return J({ ok: false, error: "ia_inactive", debite: false }, 402);
       const st = await rpc("ia_gratuit", { p_device: device, p_kind: kg, p_max: max, p_prendre: false });
       if (!st?.ok) return J({ ok: false, error: "limite_du_jour", debite: false, reste: 0 }, 429);
+      // Plafond global par jour (tous les appareils) : le numéro d'appareil est déclaré par l'application, un tricheur pourrait en inventer à l'infini.
+      if (gm > 0) { const g = await rpc("ia_gratuit", { p_device: "__global", p_kind: "g_" + kg, p_max: gm, p_prendre: false }); if (!g?.ok) return J({ ok: false, error: "service_sature", debite: false, reste: 0 }, 429); }
     } catch (_e) { return J({ ok: false, error: "service_non_disponible", debite: false }, 503); }
     let out: Record<string, unknown>;
     try { out = await svc({ ...(b.payload || {}), play: true }) as Record<string, unknown>; }
     catch (e) { await noter("?", false, false); return J({ ok: false, error: msg(e), debite: false }, 502); }
     let pr: any = null;
     try { pr = await rpc("ia_gratuit", { p_device: device, p_kind: kg, p_max: max, p_prendre: true }); } catch (_e) { /* compteur indisponible : le résultat est livré quand même */ }
-    if (pr && pr.ok === false) return J({ ok: false, error: "limite_du_jour", debite: false, reste: 0 }, 429);   // course entre deux appels : pas de résultat livré
+    if (pr && pr.ok === false) return J({ ok: false, error: "limite_du_jour", debite: false, reste: 0 }, 429);
+    if (gm > 0) { try { await rpc("ia_gratuit", { p_device: "__global", p_kind: "g_" + kg, p_max: gm, p_prendre: true }); } catch (_e) { /* compteur indisponible */ } }   // course entre deux appels : pas de résultat livré
     const prov = String(out?.fournisseur || "serveur"), secours = out?.secours === true;
     delete out?.fournisseur; delete out?.secours;
     await noter(prov, true, secours);
