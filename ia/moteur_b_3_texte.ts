@@ -1,17 +1,17 @@
-// GEMINI 3/4 : appel à Gemini pour le texte (accroche, améliorer, texte de voix off)
+// MOTEUR B 3/4 : appel à moteur B pour le texte (accroche, améliorer, texte de voix off)
 import { avecSecours, CHAINE_TEXTE } from "./modeles.ts";
-import { cfActif, cfSecours, texteLibre } from "./cloudflare.ts";
-import { buildScriptPrompt, cleanScript, buildImprovePrompt, cleanImprove, buildTextPrompt } from "./gemini_2_prompts.ts";
+import { cfActif, cfSecours, texteLibre } from "./moteur_a.ts";
+import { buildScriptPrompt, cleanScript, buildImprovePrompt, cleanImprove, buildTextPrompt } from "./moteur_b_2_prompts.ts";
 
-// Cloudflare d'abord (gratuit) pour le texte des affiches ; Gemini en secours. La voix off reste chez Gemini.
+// moteur A d'abord (gratuit) pour le texte des affiches ; moteur B en secours. La voix off reste chez moteur B.
 async function texteIA(system: string, user: string, maxTokens: number, cf: boolean): Promise<{ t: string; f: string }> {
   if (cf && cfActif()) {
     try { return { t: await texteLibre(system, user, maxTokens), f: "cloudflare" }; }
-    catch (e) { console.log("Cloudflare texte : " + String((e as Error).message || e).slice(0, 60)); if (!cfSecours()) throw e; }
+    catch (e) { console.log("moteur A texte : " + String((e as Error).message || e).slice(0, 60)); if (!cfSecours()) throw e; }
   }
-  return { t: await geminiTexte(system, user, maxTokens), f: "gemini" };
+  return { t: await moteurBTexte(system, user, maxTokens), f: "gemini" };
 }
-async function geminiTexte(system: string, user: string, maxTokens: number): Promise<string> {
+async function moteurBTexte(system: string, user: string, maxTokens: number): Promise<string> {
   const key = Deno.env.get("GEMINI_API_KEY"); if (!key) throw new Error("fournisseur_non_configure");
   const j = await avecSecours(CHAINE_TEXTE(), (model) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
@@ -32,7 +32,7 @@ function jsonDe(t: string): any {
 export async function text(p: any) {
   if (p.script) {                       // texte de la voix off
     const { system, user, max } = buildScriptPrompt(p);
-    const t = cleanScript(await geminiTexte(system, user, 600), max);
+    const t = cleanScript(await moteurBTexte(system, user, 600), max);
     if (t.length < 5) throw new Error("reponse_vide");
     return { texte: t };
   }
@@ -46,4 +46,4 @@ export async function text(p: any) {
   return { accroche: String(o.accroche || "").slice(0, 100), atouts: (Array.isArray(o.atouts) ? o.atouts : []).slice(0, 5).map((x: unknown) => String(x).slice(0, 60)), fournisseur: r.f };
 }
 
-// ===================== VOIX (Gemini TTS) =====================
+// ===================== VOIX (moteur B TTS) =====================

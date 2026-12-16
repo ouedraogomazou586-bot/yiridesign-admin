@@ -1,11 +1,11 @@
-// GEMINI 4/4 : voix off
+// MOTEUR B 4/4 : voix off
 import { b64ToBytes, bytesToB64 } from "./commun.ts";
-import { wavFromPcm, resoudreTon } from "./gemini_1_reglages.ts";
+import { wavFromPcm, resoudreTon } from "./moteur_b_1_reglages.ts";
 
 import { avecSecours, CHAINE_VOIX_SECOURS } from "./modeles.ts";
 const MODELE_TTS = "gemini-3.8-flash-tts"; // nom de la doc ; vérifie-le dans AI Studio avant de déployer
 
-// Voix préenregistrées (noms de la doc Google). Pour utiliser une voix créée dans AI Studio
+// Voix préenregistrées (noms de la documentation du fournisseur). Pour utiliser une voix créée dans AI Studio
 // (« Voice design »), mets son identifiant dans les secrets VOIX_FEMME / VOIX_HOMME : aucun changement dans l'application.
 const VOIX_DEFAUT: Record<string, string> = {
   femme: "Despina",   // « Smooth » : douce et fluide

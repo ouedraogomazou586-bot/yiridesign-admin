@@ -1,6 +1,6 @@
-// GEMINI 2/4 : fabrication des consignes envoyées à Gemini
-import { VITESSE, MARGE_DEBUT, MARGE_FIN, LANGUES, TONS, MODES, SECTEURS, TON_AUTO, resoudreTon } from "./gemini_1_reglages.ts";
-import type { ScriptPayload } from "./gemini_1_reglages.ts";
+// MOTEUR B 2/4 : fabrication des consignes envoyées à moteur B
+import { VITESSE, MARGE_DEBUT, MARGE_FIN, LANGUES, TONS, MODES, SECTEURS, TON_AUTO, resoudreTon } from "./moteur_b_1_reglages.ts";
+import type { ScriptPayload } from "./moteur_b_1_reglages.ts";
 
 export const clip = (s: unknown, n: number) => String(s ?? "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, n);
 
@@ -88,7 +88,7 @@ export function cleanScript(sortie: string, maxMots: number): string {
 // Bouton "✨ Écrire avec l'IA" (accroche + atouts) : même adaptation au secteur.
 // Payload reçu : { nom, cat, catCode, prix, lang }  (sans payload.script)
 // Réponse attendue par l'application : { ok:true, accroche:"...", atouts:["...","..."] }
-// Demande à Gemini une sortie JSON puis fais JSON.parse (try/catch).
+// Demande à moteur B une sortie JSON puis fais JSON.parse (try/catch).
 // ---------------------------------------------------------------------
 export function buildTextPrompt(p: { nom?: string; cat?: string; catCode?: string; prix?: string; lang?: string }) {
   const lang = LANGUES[(p.lang || "fr").slice(0, 2)] || "français";
@@ -138,7 +138,7 @@ export function buildImprovePrompt(p: { svc?: string; svcId?: string; lang?: str
   return { system, user };
 }
 
-// Après la réponse de Gemini : garde seulement les champs autorisés.
+// Après la réponse de moteur B : garde seulement les champs autorisés.
 export function cleanImprove(brut: string): Record<string, string> {
   let o: any = {};
   try { o = JSON.parse(String(brut).replace(/^```(?:json)?|```$/gim, "").trim()); } catch { return {}; }
@@ -177,4 +177,4 @@ export function buildFondPrompt(p: { svcId?: string; titre?: string; couleurs?: 
 }
 
 
-// ===================== TEXTE (Gemini) =====================
+// ===================== TEXTE (moteur B) =====================

@@ -1,7 +1,7 @@
-// MODÈLES GEMINI : listes de secours. Si Google retire un modèle (réponse 404/403/410),
+// MODÈLES MOTEUR B : listes de secours. Si le fournisseur retire un modèle (réponse 404/403/410),
 // on essaie automatiquement le suivant de la liste, sans erreur pour l'utilisateur.
 // Les secrets IA_TEXT_MODEL / IA_IMAGE_MODEL / IA_TTS_MODEL passent en premier s'ils existent.
-// Remplaçants annoncés par Google : https://ai.google.dev/gemini-api/docs/deprecations
+// Remplaçants annoncés par le fournisseur : https://ai.google.dev/gemini-api/docs/deprecations
 
 const unique = (l: (string | undefined)[]) => [...new Set(l.filter((x): x is string => !!x))];
 

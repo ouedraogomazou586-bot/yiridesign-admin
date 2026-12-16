@@ -1,30 +1,30 @@
 // ===== ROUTEUR : garde le nom swift-processor. Il choisit le bloc, retire les crédits, rembourse en cas d'erreur =====
 import { CORS, J, rpc } from "./commun.ts";
-import * as gemini from "./gemini.ts";
+import * as moteurB from "./moteur_b.ts";
 import * as serveur from "./serveur.ts";
-import * as cf from "./cloudflare.ts";
+import * as cf from "./moteur_a.ts";
 
 async function clipSvc(_p: any) { throw new Error("service_non_disponible"); }
 async function payantAUnite(_p: any) { return {}; }   // services « app_… » : on retire seulement les crédits
 
 // UN SEUL ENDROIT pour dire quel bloc fait quoi :
 const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
-  text: gemini.text,     // Gemini
-  voix: gemini.voix,     // Gemini
-  bg: serveur.bg,        // ton serveur seul (0 F), jamais PhotoRoom
+  text: moteurB.text,     // moteur B
+  voix: moteurB.voix,     // moteur B
+  bg: serveur.bg,        // ton serveur seul (0 F), jamais moteur C
   pdf: serveur.pdf,      // Word / Excel / PowerPoint → PDF sur ton serveur (0 F) : crédit retiré seulement si le PDF est prêt
   scan: serveur.scan,    // scanner HD sur ton serveur (0 F) : crédit retiré seulement si la page est prête
-  studio: (p) => serveur.bg(p, "photoroom_seul"), // Portrait studio : PhotoRoom uniquement (pas de secours serveur)
-  fond: gemini.fond,     // Gemini
-  logo: gemini.logo,     // Gemini
-  retouche: gemini.retouche, // Gemini
-  costume: gemini.costume, // Gemini (photo d'identité en costume)
-  studio_ia: gemini.studioIA, // Gemini (vrai portrait studio : lumière, ombre, matériel) : crédit retiré seulement si l'image est prête
-  affiche_ia: gemini.afficheIA, // Gemini (affiche ultra réaliste) : crédit retiré seulement si l'image est prête
-  ocr: async (p) => { if (p?.play !== true) return await gemini.ocr(p); try { return await serveur.ocr(p); } catch (_) { return await gemini.ocr(p); } }, // ton serveur d'abord (0 F), Gemini si la lecture est trop incertaine
-  doc: gemini.doc,       // Gemini
-  cf_texte: cf.texte,    // Cloudflare (gratuit) : textes des affiches métier, version Play et APK seulement
-  cf_image: cf.image,    // Cloudflare (gratuit) : fond réaliste des affiches métier, version Play et APK seulement
+  studio: (p) => serveur.bg(p, "photoroom_seul"), // Portrait studio : moteur C uniquement (pas de secours serveur)
+  fond: moteurB.fond,     // moteur B
+  logo: moteurB.logo,     // moteur B
+  retouche: moteurB.retouche, // moteur B
+  costume: moteurB.costume, // moteur B (photo d'identité en costume)
+  studio_ia: moteurB.studioIA, // moteur B (vrai portrait studio : lumière, ombre, matériel) : crédit retiré seulement si l'image est prête
+  affiche_ia: moteurB.afficheIA, // moteur B (affiche ultra réaliste) : crédit retiré seulement si l'image est prête
+  ocr: async (p) => { if (p?.play !== true) return await moteurB.ocr(p); try { return await serveur.ocr(p); } catch (_) { return await moteurB.ocr(p); } }, // ton serveur d'abord (0 F), moteur B si la lecture est trop incertaine
+  doc: moteurB.doc,       // moteur B
+  cf_texte: cf.texte,    // moteur A (gratuit) : textes des affiches métier, version Play et APK seulement
+  cf_image: cf.image,    // moteur A (gratuit) : fond réaliste des affiches métier, version Play et APK seulement
   clip: clipSvc,
 };
 
@@ -33,9 +33,9 @@ function trouver(kind: string): ((p: any) => Promise<unknown>) | null {
   if (SERVICES[kind]) return SERVICES[kind];
   if (/^app_[a-z0-9_]{1,40}$/.test(kind)) return payantAUnite;
   if (/^(corr|style)[1-4]$/.test(kind) || kind === "corr_essai") {
-    // corrections de grammaire : LanguageTool sur ton serveur d'abord, Gemini en secours (et pour le style)
-    if (/^style/.test(kind)) return (p) => gemini.corriger(p, kind);
-    return async (p) => { if (p?.play !== true) return await gemini.corriger(p, kind); try { return await serveur.corriger(p); } catch (_) { return await gemini.corriger(p, kind); } };
+    // corrections de grammaire : LanguageTool sur ton serveur d'abord, moteur B en secours (et pour le style)
+    if (/^style/.test(kind)) return (p) => moteurB.corriger(p, kind);
+    return async (p) => { if (p?.play !== true) return await moteurB.corriger(p, kind); try { return await serveur.corriger(p); } catch (_) { return await moteurB.corriger(p, kind); } };
   }
   return null;
 }
@@ -77,7 +77,7 @@ async function estAdmin(req: Request): Promise<boolean> {
   } catch (_) { return false; }
 }
 
-async function soldePhotoroom() {
+async function soldeMoteurC() {
   const k = Deno.env.get("PHOTOROOM_API_KEY");
   if (!k) return { ok: false, error: "cle_absente" };
   const r = await fetch("https://image-api.photoroom.com/v2/account", { headers: { "x-api-key": k }, signal: AbortSignal.timeout(15_000) });
@@ -92,7 +92,7 @@ export const handler = async (req: Request): Promise<Response> => {
   let b: any; try { b = await req.json(); } catch (_) { return J({ ok: false, error: "json" }, 400); }
   if (b.action === "photoroom_solde") {
     if (!(await estAdmin(req))) return J({ ok: false, error: "refuse" }, 403);
-    try { return J(await soldePhotoroom()); } catch (_) { return J({ ok: false, error: "reseau" }, 502); }
+    try { return J(await soldeMoteurC()); } catch (_) { return J({ ok: false, error: "reseau" }, 502); }
   }
   const device = String(b.device || "");
   // Remboursement automatique : le client n'a pas reçu (ou pas pu afficher) le résultat d'un appel déjà débité.

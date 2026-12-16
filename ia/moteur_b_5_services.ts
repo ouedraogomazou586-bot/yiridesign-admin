@@ -1,9 +1,9 @@
-// GEMINI 5/5 : autres services (fond d'affiche, logo, retouche, lecture de texte, listes, correction)
+// MOTEUR B 5/5 : autres services (fond d'affiche, logo, retouche, lecture de texte, listes, correction)
 // Secrets : GEMINI_API_KEY, IA_TEXT_MODEL (lecture et texte), IA_IMAGE_MODEL (images)
 // L'image est toujours reçue en base64 (avec ou sans le début « data:image/…;base64, »).
 
 import { avecSecours, CHAINE_TEXTE, CHAINE_IMAGE } from "./modeles.ts";
-import { cfActif, cfSecours, imageLibre } from "./cloudflare.ts";
+import { cfActif, cfSecours, imageLibre } from "./moteur_a.ts";
 const API = "https://generativelanguage.googleapis.com/v1beta/models/";
 const net = (s: unknown, n: number) => String(s ?? "").replace(/[\u0000-\u001f<>{}`]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const hex = (c: unknown) => (/^#[0-9a-f]{6}$/i.test(String(c)) ? String(c) : "");
@@ -62,10 +62,10 @@ export async function fond(p: any) {
   const prompt = `Poster background only. ${style}.${theme ? " Theme: " + theme + "." : ""}${col ? " Main colors: " + col + "." : ""} ` +
     `Aspect ratio about ${ratio} (width divided by height). Keep the center large, calm and low-contrast so text can be placed on top. ` +
     `ABSOLUTELY NO text, NO letters, NO numbers, NO logos, NO watermark, NO people, NO faces.`;
-  // Cloudflare d'abord (gratuit) ; Gemini en secours si Cloudflare échoue (sauf CF_SECOURS_GEMINI = « non »)
+  // moteur A d'abord (gratuit) ; moteur B en secours si moteur A échoue (sauf CF_SECOURS_GEMINI = « non »)
   if (cfActif()) {
     try { return { ...(await imageLibre(prompt)), fournisseur: "cloudflare" }; }
-    catch (e) { console.log("Cloudflare fond : " + String((e as Error).message || e).slice(0, 60)); if (!cfSecours()) throw e; }
+    catch (e) { console.log("moteur A fond : " + String((e as Error).message || e).slice(0, 60)); if (!cfSecours()) throw e; }
   }
   return await imageDepuis(prompt);
 }

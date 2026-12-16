@@ -1,4 +1,4 @@
-// GEMINI 1/4 : réglages (tons, secteurs, langues) et petit utilitaire audio
+// MOTEUR B 1/4 : réglages (tons, secteurs, langues) et petit utilitaire audio
 
 export function wavFromPcm(pcm: Uint8Array, rate = 24000) {
   const h = new ArrayBuffer(44), v = new DataView(h), w = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
@@ -13,7 +13,7 @@ export function wavFromPcm(pcm: Uint8Array, rate = 24000) {
 // YiriDesign - Génération du texte de voix off (tous les modes vidéo)
 // À COLLER dans ton Edge Function (swift-processor). Aucune clé ici.
 // Utilisation : const {system, user, maxMots, minMots} = buildScriptPrompt(payload)
-// puis envoyer system + user à Gemini (modèle texte), et appeler
+// puis envoyer system + user à moteur B (modèle texte), et appeler
 // cleanScript(sortie, maxMots) avant de renvoyer { texte } à l'application.
 // =====================================================================
 

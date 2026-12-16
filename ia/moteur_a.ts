@@ -1,4 +1,4 @@
-// ===== CLOUDFLARE : moteur gratuit (Workers AI) pour l'écriture des textes et les fonds réalistes des affiches « métier » =====
+// ===== MOTEUR A : moteur gratuit (Workers AI) pour l'écriture des textes et les fonds réalistes des affiches « métier » =====
 // Secrets (à saisir toi-même dans Supabase > Edge Functions > Secrets, jamais ailleurs) : CF_ACCOUNT_ID, CF_AI_TOKEN
 // Réglages facultatifs : CF_TEXT_MODEL, CF_IMAGE_MODEL, CF_PLAFOND_IMAGE_JOUR (total par jour pour tous les clients, 30 par défaut)
 // Le client ne choisit QUE le métier dans une liste : aucun texte libre n'arrive jusqu'au modèle.
@@ -18,6 +18,9 @@ const SCENES: Record<string, [string, string]> = {
   coiff: ["Coiffure et beauté", "a modern hair salon with a mirror, combs, brushes and hair products on a counter"],
   patis: ["Cuisine et pâtisserie", "a bakery kitchen counter with cakes, pastries, flour and a rolling pin"],
   froid: ["Froid et climatisation", "a refrigeration repair workshop with an air conditioner unit, copper pipes and gauges"],
+  resto: ["Restaurant et maquis", "a cozy West African restaurant with wooden tables, warm lighting and plates of grilled food and local dishes"],
+  boutique: ["Boutique et commerce", "a neat clothing and accessories shop with colorful garments on racks, shelves and bags"],
+  divers: ["Services divers", "a tidy modern work desk with notebook, tools and plants in bright natural light"],
   autre: ["Atelier professionnel", "a tidy professional workshop with tools on a wooden bench"],
 };
 const LANGS: Record<string, string> = { fr: "français", en: "English", ar: "العربية", es: "español", pt: "português", de: "Deutsch", zh: "中文" };
@@ -36,7 +39,7 @@ async function cf(model: string, body: unknown): Promise<any> {
   return j?.result;
 }
 
-// Plafond total par jour (tous les clients) : protège la réserve gratuite de Cloudflare
+// Plafond total par jour (tous les clients) : protège la réserve gratuite de moteur A
 const plafond = () => Math.max(1, Math.min(500, Number(Deno.env.get("CF_PLAFOND_IMAGE_JOUR") || 30)));
 async function reserve(prendre: boolean) {
   const st = await rpc("ia_gratuit", { p_device: "__global", p_kind: "cf_image", p_max: plafond(), p_prendre: prendre });
@@ -70,9 +73,9 @@ export async function texte(p: any) {
   return { sous: net(o.sous, 48), liste, avantages, slogan: L(o.slogan, 3, 16), pied: L(o.pied, 2, 40), fournisseur: "cloudflare" };
 }
 
-// ===== Remplacement de Gemini par Cloudflare pour le texte des affiches et le fond d'affiche (pas la voix off, pas les retouches) =====
-// Actif dès que CF_ACCOUNT_ID et CF_AI_TOKEN existent. Le secret CF_REMPLACE = « non » remet tout chez Gemini.
-// Si Cloudflare échoue (réserve du jour épuisée, panne), Gemini répond à sa place, sauf si CF_SECOURS_GEMINI = « non » : le client payant est toujours servi.
+// ===== Remplacement de moteur B par moteur A pour le texte des affiches et le fond d'affiche (pas la voix off, pas les retouches) =====
+// Actif dès que CF_ACCOUNT_ID et CF_AI_TOKEN existent. Le secret CF_REMPLACE = « non » remet tout chez moteur B.
+// Si moteur A échoue (réserve du jour épuisée, panne), moteur B répond à sa place, sauf si CF_SECOURS_GEMINI = « non » : le client payant est toujours servi.
 export const cfActif = () => !!Deno.env.get("CF_ACCOUNT_ID") && !!Deno.env.get("CF_AI_TOKEN") && String(Deno.env.get("CF_REMPLACE") || "").toLowerCase() !== "non";
 export const cfSecours = () => String(Deno.env.get("CF_SECOURS_GEMINI") || "").toLowerCase() !== "non";
 
