@@ -69,3 +69,26 @@ export async function texte(p: any) {
   if (liste.length < 3 || avantages.length < 2) throw new Error("reponse_vide");
   return { sous: net(o.sous, 48), liste, avantages, slogan: L(o.slogan, 3, 16), pied: L(o.pied, 2, 40), fournisseur: "cloudflare" };
 }
+
+// ===== Remplacement de Gemini par Cloudflare pour le texte des affiches et le fond d'affiche (pas la voix off, pas les retouches) =====
+// Actif dès que CF_ACCOUNT_ID et CF_AI_TOKEN existent. Le secret CF_REMPLACE = « non » remet tout chez Gemini.
+// Si Cloudflare échoue (réserve du jour épuisée, panne), Gemini répond à sa place, sauf si CF_SECOURS_GEMINI = « non » : le client payant est toujours servi.
+export const cfActif = () => !!Deno.env.get("CF_ACCOUNT_ID") && !!Deno.env.get("CF_AI_TOKEN") && String(Deno.env.get("CF_REMPLACE") || "").toLowerCase() !== "non";
+export const cfSecours = () => String(Deno.env.get("CF_SECOURS_GEMINI") || "").toLowerCase() !== "non";
+
+export async function texteLibre(system: string, user: string, maxTokens: number): Promise<string> {
+  const res = await cf(Deno.env.get("CF_TEXT_MODEL") || "@cf/meta/llama-3.1-8b-instruct", { messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: maxTokens, temperature: 0.7 });
+  const r = res?.response;
+  const t = (typeof r === "string" ? r : r ? JSON.stringify(r) : "").trim();
+  if (!t) throw new Error("reponse_vide");
+  return t;
+}
+
+export async function imageLibre(prompt: string): Promise<{ image: string; mime: string }> {
+  await reserve(false);
+  const res = await cf(Deno.env.get("CF_IMAGE_MODEL") || "@cf/black-forest-labs/flux-1-schnell", { prompt: String(prompt).slice(0, 1800), steps: 4 });
+  const img = String(res?.image || "");
+  if (img.length < 2000) throw new Error("reponse_vide");
+  try { await reserve(true); } catch (_) { /* compteur indisponible : le résultat est livré quand même */ }
+  return { image: img, mime: "image/jpeg" };
+}

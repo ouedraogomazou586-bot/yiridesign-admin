@@ -1,7 +1,16 @@
 // GEMINI 3/4 : appel à Gemini pour le texte (accroche, améliorer, texte de voix off)
 import { avecSecours, CHAINE_TEXTE } from "./modeles.ts";
+import { cfActif, cfSecours, texteLibre } from "./cloudflare.ts";
 import { buildScriptPrompt, cleanScript, buildImprovePrompt, cleanImprove, buildTextPrompt } from "./gemini_2_prompts.ts";
 
+// Cloudflare d'abord (gratuit) pour le texte des affiches ; Gemini en secours. La voix off reste chez Gemini.
+async function texteIA(system: string, user: string, maxTokens: number, cf: boolean): Promise<{ t: string; f: string }> {
+  if (cf && cfActif()) {
+    try { return { t: await texteLibre(system, user, maxTokens), f: "cloudflare" }; }
+    catch (e) { console.log("Cloudflare texte : " + String((e as Error).message || e).slice(0, 60)); if (!cfSecours()) throw e; }
+  }
+  return { t: await geminiTexte(system, user, maxTokens), f: "gemini" };
+}
 async function geminiTexte(system: string, user: string, maxTokens: number): Promise<string> {
   const key = Deno.env.get("GEMINI_API_KEY"); if (!key) throw new Error("fournisseur_non_configure");
   const j = await avecSecours(CHAINE_TEXTE(), (model) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -29,11 +38,12 @@ export async function text(p: any) {
   }
   if (p.improve) {                      // « Améliorer avec l'IA » des affiches
     const { system, user } = buildImprovePrompt(p);
-    return { textes: cleanImprove(await geminiTexte(system, user, 700)) };
+    const r = await texteIA(system, user, 700, true);
+    return { textes: cleanImprove(r.t), fournisseur: r.f };
   }
   const { system, user } = buildTextPrompt(p);   // accroche + atouts selon le secteur
-  const o = jsonDe(await geminiTexte(system, user, 300));
-  return { accroche: String(o.accroche || "").slice(0, 100), atouts: (Array.isArray(o.atouts) ? o.atouts : []).slice(0, 5).map((x: unknown) => String(x).slice(0, 60)) };
+  const r = await texteIA(system, user, 300, true), o = jsonDe(r.t);
+  return { accroche: String(o.accroche || "").slice(0, 100), atouts: (Array.isArray(o.atouts) ? o.atouts : []).slice(0, 5).map((x: unknown) => String(x).slice(0, 60)), fournisseur: r.f };
 }
 
 // ===================== VOIX (Gemini TTS) =====================
