@@ -23,7 +23,7 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   affiche_ia: moteurB.afficheIA, // moteur B (affiche ultra réaliste) : crédit retiré seulement si l'image est prête
   ocr: async (p) => { if (p?.play !== true) return await moteurB.ocr(p); try { return await serveur.ocr(p); } catch (_) { return await moteurB.ocr(p); } }, // ton serveur d'abord (0 F), moteur B si la lecture est trop incertaine
   doc: moteurB.doc,       // moteur B
-  cf_texte: cf.texte,    // moteur A (gratuit) : textes des affiches métier, version Play et APK seulement
+  cf_texte: (p) => (p?.redac || p?.improve) ? moteurB.text(p) : cf.texte(p),   // CV et « Améliorer » : même rédaction que le service payant (moteur A d'abord)
   cf_image: cf.image,    // moteur A (gratuit) : fond réaliste des affiches métier, version Play et APK seulement
   clip: clipSvc,
 };
@@ -46,12 +46,13 @@ const APRES = new Set(["bg", "studio", "studio_ia", "affiche_ia", "costume", "sc
 
 // Services offerts dans la version Play (avec publicité), et leur limite par jour et par appareil (réglable par les secrets PLAY_GRATUIT_SCAN, _OCR, _BG, _CORR)
 function kindGratuit(kind: string): string {
-  if (kind === "scan" || kind === "ocr" || kind === "bg" || kind === "pdf" || kind === "cf_texte" || kind === "cf_image") return kind;
+  if (kind === "scan" || kind === "ocr" || kind === "bg" || kind === "pdf") return kind;
+  if (kind === "cf_texte" || kind === "cf_image") return "cf";   // un seul compteur pour les créations IA gratuites (texte ou fond)
   if (/^corr[1-4]$/.test(kind) || kind === "corr_essai") return "corr";
   return "";
 }
 function limiteJour(kg: string): number {
-  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf_texte: 5, cf_image: 2 };
+  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf: 2 };
   const env = Number(Deno.env.get("PLAY_GRATUIT_" + kg.toUpperCase()) || (kg === "scan" ? Deno.env.get("SCAN_GRATUIT_JOUR") : "") || 0);
   return Math.max(1, Math.min(200, env > 0 ? env : defaut[kg] || 5));
 }
@@ -117,7 +118,7 @@ export const handler = async (req: Request): Promise<Response> => {
   // Le drapeau « play » dans la demande active aussi les moteurs de ton serveur (lecture, correcteur, contours fins) ; sans lui, tout reste comme avant.
   const kg = kindGratuit(kind);
   if (kg && b.payload?.play === true) {
-    const max = limiteJour(kg), gm = kg === "cf_image" ? 0 : Math.max(0, Math.min(100000, Number(Deno.env.get("FREE_PLAFOND_JOUR") || 3000)));
+    const max = limiteJour(kg), gm = Math.max(0, Math.min(100000, Number(Deno.env.get("FREE_PLAFOND_JOUR") || 3000)));
     if (!device) return J({ ok: false, error: "service_non_disponible", debite: false }, 400);
     try {
       const cfg = await rpc("get_ia", {});

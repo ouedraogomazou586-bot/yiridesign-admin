@@ -23,6 +23,14 @@ const SCENES: Record<string, [string, string]> = {
   divers: ["Services divers", "a tidy modern work desk with notebook, tools and plants in bright natural light"],
   autre: ["Atelier professionnel", "a tidy professional workshop with tools on a wooden bench"],
 };
+// Types d'affiches (hors métier) : fonds réalistes sans personnes, et rôle des textes
+const TYPES: Record<string, [string, string]> = {
+  mariage: ["Affiche de mariage", "an elegant African wedding decoration with a white and gold floral arch, soft bokeh lights and rose petals, romantic and bright"],
+  promo: ["Affiche publicitaire de promotion", "an abstract colorful promotional background with soft light rays, confetti and gentle gradients, lively and modern, empty center"],
+  bapteme: ["Affiche de baptême, naissance ou anniversaire", "a soft pastel celebration scene with balloons, ribbons and fluffy clouds, joyful and gentle, empty center"],
+  event: ["Affiche de soirée ou d'événement", "a stage with colorful spotlights, light beams and bokeh, festive evening atmosphere, empty center"],
+  resto: ["Affiche de restaurant", "a warm restaurant table setting with plates of grilled food, spices and fresh vegetables on rustic wood, appetizing, shallow depth of field"],
+};
 const LANGS: Record<string, string> = { fr: "français", en: "English", ar: "العربية", es: "español", pt: "português", de: "Deutsch", zh: "中文" };
 const net = (s: unknown, n: number) => String(s ?? "").replace(/[\u0000-\u001f<>{}`"\\]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 
@@ -46,10 +54,39 @@ async function reserve(prendre: boolean) {
   if (!st?.ok) throw new Error("service_sature");
 }
 
+// Fonds pour les affiches de l'atelier (mariage, baptême, fêtes, affiche, flyer, statut) : même consigne que le service payant, mais gratuit et limité par jour
+const FOND_ATELIER: Record<string, string> = {
+  mariage: "elegant wedding background, soft golden light, subtle white flowers and lace near the edges, romantic, refined",
+  bapteme: "joyful celebration background, soft balloons and confetti near the edges, warm and friendly",
+  fetes: "festive celebration background, warm lights, colorful ribbons and soft confetti near the edges",
+  affiche: "modern commercial promotion background, dynamic abstract shapes and soft light",
+  flyer: "clean modern flyer background, soft abstract shapes",
+  statut: "bright modern social media background, soft gradients and abstract shapes",
+};
+const hexOk = (c: unknown) => /^#[0-9a-fA-F]{6}$/.test(String(c || "")) ? String(c) : "";
+function promptAtelier(p: any): string {
+  const style = FOND_ATELIER[String(p.svcId)];
+  if (!style) throw new Error("service_non_disponible");
+  const theme = net(String(p.theme || "").replace(/^il_/, "").replace(/_/g, " "), 40);
+  const col = (Array.isArray(p.couleurs) ? p.couleurs : []).map(hexOk).filter(Boolean).slice(0, 3).join(", ");
+  const ratio = Math.min(2.5, Math.max(0.4, Number(p.ratio) || 0.8)).toFixed(2);
+  return `Poster background only. ${style}.${theme ? " Theme: " + theme + "." : ""}${col ? " Main colors: " + col + "." : ""} Aspect ratio about ${ratio} (width divided by height). Keep the center large, calm and low-contrast so text can be placed on top. ABSOLUTELY NO text, NO letters, NO numbers, NO logos, NO watermark, NO people, NO faces.`;
+}
+
 export async function image(p: any) {
-  const sc = SCENES[String(p?.metier || "")] || SCENES.autre;
+  if (p?.svcId) {
+    const pr = promptAtelier(p);
+    await reserve(false);
+    const r = await cf(Deno.env.get("CF_IMAGE_MODEL") || "@cf/black-forest-labs/flux-1-schnell", { prompt: pr, steps: 4 });
+    const im = String(r?.image || "");
+    if (im.length < 2000) throw new Error("reponse_vide");
+    try { await reserve(true); } catch (_) { /* compteur indisponible : le résultat est livré quand même */ }
+    return { image: im, mime: "image/jpeg", fournisseur: "cloudflare" };
+  }
+  const ty = TYPES[String(p?.type || "")];
+  const sc = ty || SCENES[String(p?.metier || "")] || SCENES.autre;
   await reserve(false);
-  const prompt = `Photorealistic professional photograph of ${sc[1]}, soft natural light, shallow depth of field, wide composition with empty space, no text, no letters, no logos, no people, background image for an advertising poster`;
+  const prompt = `${ty ? "High quality realistic background image of" : "Photorealistic professional photograph of"} ${sc[1]}, soft natural light, shallow depth of field, wide composition with empty space, no text, no letters, no logos, no people, background image for an advertising poster`;
   const res = await cf(Deno.env.get("CF_IMAGE_MODEL") || "@cf/black-forest-labs/flux-1-schnell", { prompt, steps: 4 });
   const img = String(res?.image || "");
   if (img.length < 2000) throw new Error("reponse_vide");
@@ -57,7 +94,54 @@ export async function image(p: any) {
   return { image: img, mime: "image/jpeg", fournisseur: "cloudflare" };
 }
 
+// Rédaction du CV (profil, expérience) et des lettres : on ne reformule que ce que la personne a donné, sans inventer
+export function redacPrompt(p: any): { system: string; user: string; max: number } {
+  const cible = ["lettre", "profil", "exp"].includes(String(p?.cible)) ? String(p.cible) : "profil";
+  const lang = LANGS[String(p?.lang || "fr")] || LANGS.fr;
+  const champs = (Array.isArray(p?.champs) ? p.champs : []).slice(0, 10).map((c: any) => `- ${net(c?.l, 40)} : ${net(c?.v, 300)}`).filter((l: string) => l.length > 6).join("\n");
+  if (!champs) throw new Error("service_non_disponible");
+  const consigne: Record<string, string> = {
+    profil: "Écris un profil professionnel de 2 à 3 phrases, à la première personne ou sans sujet, clair et sincère.",
+    exp: "Écris 3 à 4 lignes de missions et de réalisations, une par ligne, commençant par un verbe d'action, sans puces ni numéros.",
+    lettre: "Écris le corps d'une lettre de candidature ou de demande, poli et sincère, de 90 à 150 mots, avec formule de politesse finale, sans objet ni adresse.",
+  };
+  const system = `Tu aides une personne en Afrique de l'Ouest à rédiger un document professionnel. Langue : ${lang}. N'invente aucun fait, aucun chiffre, aucun diplôme, aucune entreprise : utilise seulement les informations données. Réponds UNIQUEMENT avec le texte final, sans titre ni commentaire.`;
+  const user = `${consigne[cible]}\nInformations données :\n${champs}`;
+  return { system, user, max: cible === "lettre" ? 450 : 260 };
+}
+export function cleanRedac(t: string, cible: string): string {
+  let o = String(t || "").replace(/```[a-z]*/gi, "").replace(/^\s*(voici|here is)[^\n]*\n+/i, "").replace(/\*\*/g, "").trim();
+  if (cible !== "lettre") o = o.replace(/^[\-•*\d.)\s]+/gm, "").trim();
+  return o.slice(0, cible === "lettre" ? 1600 : 700);
+}
+
+// Textes courts pour les autres affiches : promo (titre), resto (titre + phrase), event (titre + thème), mariage (petit titre)
+async function texteType(p: any) {
+  const ty = String(p?.type || "");
+  const lang = LANGS[String(p?.lang || "fr")] || LANGS.fr;
+  const champs: Record<string, string> = {
+    promo: '{"t":"titre d\'offre percutant en majuscules, 4 mots maximum"}',
+    resto: '{"t":"titre de menu appétissant, 4 mots maximum","s":"petite phrase gourmande, 6 mots maximum"}',
+    event: '{"t":"titre d\'événement accrocheur, 5 mots maximum","s":"thème ou invitation, 7 mots maximum"}',
+    mariage: '{"kicker":"petit titre romantique au-dessus des prénoms, 4 mots maximum"}',
+  };
+  if (!champs[ty]) throw new Error("service_non_disponible");
+  const system = `Tu écris des textes courts et percutants pour une affiche en Afrique de l'Ouest. Réponds UNIQUEMENT avec un objet JSON valide, sans autre texte. Langue : ${lang}. Pas de numéro de téléphone, pas de prix, pas de nom de marque, pas de nom de personne.`;
+  const user = `Type d'affiche : ${TYPES[ty]?.[0] || ty}. Donne ce JSON : ${champs[ty]}`;
+  const res = await cf(Deno.env.get("CF_TEXT_MODEL") || "@cf/meta/llama-3.1-8b-instruct", { messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: 120, temperature: 0.8 });
+  let o: any = res?.response;
+  if (typeof o === "string") { const m = o.match(/\{[\s\S]*\}/); if (!m) throw new Error("reponse_illisible"); try { o = JSON.parse(m[0]); } catch (_) { throw new Error("reponse_illisible"); } }
+  if (!o || typeof o !== "object") throw new Error("reponse_illisible");
+  const out: Record<string, string> = {};
+  const permis: Record<string, string[]> = { promo: ["t"], resto: ["t", "s"], event: ["t", "s"], mariage: ["kicker"] };
+  for (const k of permis[ty]) { const v = net(o[k], k === "t" ? 40 : 60); if (v) out[k] = (ty === "promo" || ty === "event") && k === "t" ? v.toUpperCase() : v; }
+  if (!Object.keys(out).length) throw new Error("reponse_vide");
+  return { ...out, fournisseur: "cloudflare" };
+}
+
 export async function texte(p: any) {
+  if (p?.redac) { const { system, user, max } = redacPrompt(p); const t = cleanRedac(await texteLibre(system, user, max), String(p.cible)); if (t.length < 15) throw new Error("reponse_vide"); return { texte: t, fournisseur: "cloudflare" }; }
+  if (p?.type) return await texteType(p);
   const sc = SCENES[String(p?.metier || "")] || SCENES.autre;
   const lang = LANGS[String(p?.lang || "fr")] || LANGS.fr;
   const mode = p?.mode === "atel" ? "un atelier qui présente ses services" : "un centre de formation qui présente son programme";

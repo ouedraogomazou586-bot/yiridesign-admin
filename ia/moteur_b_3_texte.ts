@@ -1,6 +1,6 @@
 // MOTEUR B 3/4 : appel à moteur B pour le texte (accroche, améliorer, texte de voix off)
 import { avecSecours, CHAINE_TEXTE } from "./modeles.ts";
-import { cfActif, cfSecours, texteLibre } from "./moteur_a.ts";
+import { cfActif, cfSecours, texteLibre, redacPrompt, cleanRedac } from "./moteur_a.ts";
 import { buildScriptPrompt, cleanScript, buildImprovePrompt, cleanImprove, buildTextPrompt } from "./moteur_b_2_prompts.ts";
 
 // moteur A d'abord (gratuit) pour le texte des affiches ; moteur B en secours. La voix off reste chez moteur B.
@@ -30,6 +30,13 @@ function jsonDe(t: string): any {
   try { return JSON.parse(m[0]); } catch (_) { throw new Error("reponse_illisible"); }
 }
 export async function text(p: any) {
+  if (p.redac) {                        // CV et lettres : « Améliorer avec Yiri Assist »
+    const { system, user, max } = redacPrompt(p);
+    const r = await texteIA(system, user, max, true);
+    const t = cleanRedac(r.t, String(p.cible));
+    if (t.length < 15) throw new Error("reponse_vide");
+    return { texte: t, fournisseur: r.f };
+  }
   if (p.script) {                       // texte de la voix off
     const { system, user, max } = buildScriptPrompt(p);
     const t = cleanScript(await moteurBTexte(system, user, 600), max);
