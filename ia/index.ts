@@ -52,7 +52,7 @@ function kindGratuit(kind: string): string {
   return "";
 }
 function limiteJour(kg: string): number {
-  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf: 2 };
+  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf: 4 };
   const env = Number(Deno.env.get("PLAY_GRATUIT_" + kg.toUpperCase()) || (kg === "scan" ? Deno.env.get("SCAN_GRATUIT_JOUR") : "") || 0);
   return Math.max(1, Math.min(200, env > 0 ? env : defaut[kg] || 5));
 }
