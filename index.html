@@ -449,6 +449,13 @@ function cfCardHtml(rows,err){var c=cfCfg(),h='<div class="cd" style="flex-wrap:
   +'<p class="mu" style="margin:8px 0 4px">Estimation à partir du journal : 1 fond ≈ <input type="number" id="cf_ci" value="'+c.ci+'" style="width:70px"> Neurons, 1 texte ≈ <input type="number" id="cf_ct" value="'+c.ct+'" style="width:70px"> Neurons. <button class="btn" id="cf_s" style="width:auto;padding:4px 10px">Enregistrer</button></p>'
   +'<p class="mu">Le chiffre exact est dans Cloudflare : Workers AI › Usage. Les jours sont en heure UTC, remise à zéro à minuit UTC.</p></div></div>';
  return h;}
+var GLK=[["cf","✨ Aide gratuite (titres et fonds réalistes)",4],["scan","📷 Scanner",5],["ocr","🔎 Lecture de texte",10],["bg","✂️ Détourage / fond de photo",10],["corr","✏️ Correcteur",20],["pdf","📄 PDF",5]];
+function glCardHtml(data,err){var h='<div class="cd" style="flex-wrap:wrap"><div style="flex:1;min-width:0"><div style="font-weight:700;font-size:16px">🎁 Limites gratuites par jour et par téléphone</div>';
+ if(err)return h+'<p class="mu">Indisponible : '+esc(/admin_gratuit/.test(err)?"exécute d'abord le fichier sql/limites_gratuit.sql dans Supabase.":err)+'</p></div></div>';
+ var D=data||{};h+='<p class="mu" style="margin:4px 0 8px">Nombre d\'utilisations gratuites par jour pour chaque client (version Play et APK). Entre 1 et 200. Effet en moins d\'une minute. Remise à zéro à minuit UTC.</p>';
+ GLK.forEach(function(k){h+='<div style="display:flex;gap:8px;align-items:center;margin:6px 0"><span style="flex:1">'+k[1]+'</span><input type="number" min="1" max="200" class="glv" data-k="'+k[0]+'" value="'+(D[k[0]]||k[2])+'" style="width:80px"></div>';});
+ return h+'<button class="btn" id="gl_s" style="width:auto;padding:6px 14px;margin-top:6px">Enregistrer les limites</button><p class="mu" id="gl_m"></p><p class="mu">Attention : les fonds réalistes gratuits ont aussi un plafond total de sécurité pour tous les clients (secret CF_PLAFOND_IMAGE_JOUR, 30 par défaut). Monter la limite par client ne le dépasse pas.</p></div></div>';}
+function glBind(){var b=$("gl_s");if(!b)return;b.onclick=async function(){var o={},ok=true;Array.prototype.forEach.call(document.querySelectorAll(".glv"),function(e){var v=+e.value;if(!Number.isInteger(v)||v<1||v>200){ok=false;return}o[e.dataset.k]=v;});var m=$("gl_m");if(!ok){m.textContent="Chaque limite doit être un nombre entier de 1 à 200.";return}m.textContent="…";var r=await sb.rpc("admin_gratuit_set",{p_limites:o});m.textContent=r.error?("Erreur : "+r.error.message):"Enregistré ✓ Les clients verront la nouvelle limite dans la minute.";};}
 function cfBind(){var b=$("cf_s");if(!b)return;b.onclick=function(){try{var c=cfCfg();c.ci=+($("cf_ci").value||c.ci);c.ct=+($("cf_ct").value||c.ct);localStorage.setItem("cf_cfg",JSON.stringify(c));}catch(e){}prov();};}
 async function prov(){
  var z=$("prv");if(!z)return;
@@ -463,6 +470,7 @@ async function prov(){
  else stk='<p class="mu">Stock PhotoRoom indisponible'+(pr&&pr.error==="cle_absente"?' : clé PhotoRoom absente dans Supabase.':(pr&&pr.error?' ('+esc(pr.error)+').':' : mets à jour la fonction swift-processor.'))+'</p>';
  h+=stk;
  try{var cj=await sb.rpc("admin_cf_jours");h+=cfCardHtml(cj.data,cj.error&&cj.error.message);}catch(e){h+=cfCardHtml(null,"reseau");}
+ try{var gj=await sb.rpc("admin_gratuit_get");h+=glCardHtml(gj.data,gj.error&&gj.error.message);}catch(e){h+=glCardHtml(null,"reseau");}
  try{var am=await sb.functions.invoke("alphapay-page",{body:{action:"mode"}});var md=am.data&&am.data.mode;h+='<p class="mu">Paiement AlphaPay : '+(md==="test"?'<b>mode TEST</b> (aucun vrai argent)':md==="reel"?'<b style="color:#16a34a">mode RÉEL</b> (vrais paiements)':md==="absente"?'<b style="color:#f59e0b">clé absente</b>':'<b style="color:#f59e0b">mode inconnu</b> : mets à jour la fonction alphapay-page')+'</p>';}catch(e){}
  var L=r.data||[];
  /* v482 : stock de crédit Gemini (estimation) + alerte si Google refuse (crédit épuisé ou quota) */
@@ -475,14 +483,14 @@ async function prov(){
   (gq?'<br><span style="color:#ef4444">⛔ Google a refusé '+gq+' demande(s) ces 30 derniers jours (crédit épuisé ou quota atteint). Recharge ton compte Google Cloud / AI Studio. Les clients ne sont pas débités.</span>':glow?'<br><span style="color:#f59e0b">⚠ Stock Gemini bientôt à plat : recharge ton compte Google.</span>':'')+
   '<br><span class="mu">Montant chargé chez Google (F) :</span> <input type="number" id="gb_m" value="'+(gb&&gb.montant||"")+'" style="width:110px"> <span class="mu">depuis le</span> <input type="date" id="gb_d" value="'+(gb&&gb.depuis||new Date().toISOString().slice(0,10))+'"> <button class="btn" id="gb_s" style="width:auto;padding:6px 12px">Enregistrer</button>'+
   '<br><span class="mu">Google ne donne pas ton solde à l\'app : c\'est une estimation à partir de l\'utilisation. Vérifie le vrai solde dans ta console Google.</span></span></div>';
- if(!L.length){z.innerHTML=h+'<p class="mu">Aucune utilisation enregistrée pour le moment.</p>';gbBind();cfBind();return}
+ if(!L.length){z.innerHTML=h+'<p class="mu">Aucune utilisation enregistrée pour le moment.</p>';gbBind();cfBind();glBind();return}
  var bgT=0,bgP=0,cost7=0;L.forEach(function(x){if(x.service==="bg"){bgT+=x.j7;if(x.fournisseur==="photoroom")bgP+=x.j7}if(x.fournisseur==="photoroom")cost7+=x.j7*12;else if(x.fournisseur==="gemini"){cost7+=x.j7*(KF[x.service]||0)}});
  var pc=bgT?Math.round(100*bgP/bgT):0,al=pc>20&&bgP>=3;
  h+='<div class="cd" style="flex-wrap:wrap;'+(al?'border-color:#f59e0b':'')+'"><span style="flex:1">Détourage Premium sur 7 jours : <b>'+bgT+'</b> au total, dont <b>'+bgP+'</b> par PhotoRoom ('+pc+' %)'+(al?'<br><span style="color:#f59e0b">⚠ Le secours PhotoRoom est souvent utilisé : ton serveur échoue ou est trop lent. Chaque image coûte environ 12 F.</span>':'<br><span class="mu">Voyant normal : ton serveur fait presque tout.</span>')+'</span></div>';
  h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><tr class="mu"><td>Service</td><td>Fournisseur</td><td>24 h</td><td>7 j</td><td>30 j</td><td>Échecs</td><td>Temps moyen</td></tr>';
  L.forEach(function(x){h+='<tr><td>'+esc(KN[x.service]||x.service)+'</td><td>'+esc(PN[x.fournisseur]||x.fournisseur)+(x.secours7>0?' <small style="color:#f59e0b">(secours : '+x.secours7+')</small>':'')+'</td><td>'+x.j1+'</td><td>'+x.j7+'</td><td>'+x.j30+'</td><td>'+(x.echecs30||0)+'</td><td>'+(x.ms?Math.round(x.ms/1000)+' s':'-')+'</td></tr>'});
  h+='</table></div><p class="mu">Coût estimé sur 7 jours (approximatif) : <b>'+Math.round(cost7)+' F</b> pour PhotoRoom et Gemini. Ton serveur est un coût fixe mensuel. Vérifie toujours les vraies factures.</p>';
- z.innerHTML=h;gbBind();cfBind();}
+ z.innerHTML=h;gbBind();cfBind();glBind();}
 function gbBind(){var b=$("gb_s");if(!b)return;b.onclick=async function(){var v={montant:+($("gb_m").value||0),depuis:$("gb_d").value||new Date().toISOString().slice(0,10)};try{localStorage.setItem("gemini_budget",JSON.stringify(v));}catch(e){}window.ALCFG=window.ALCFG||{};ALCFG.gemini=v;try{await sb.rpc("admin_config_set",{p_key:"gemini",p_value:v});}catch(e){}prov();};}
 async function codes(){
  var r=await sb.rpc("admin_ia_codes");

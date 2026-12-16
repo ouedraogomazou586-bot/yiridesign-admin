@@ -51,8 +51,18 @@ function kindGratuit(kind: string): string {
   if (/^corr[1-4]$/.test(kind) || kind === "corr_essai") return "corr";
   return "";
 }
-function limiteJour(kg: string): number {
+// Limites réglées dans l'application administrateur (table gratuit_limites), lues avec 60 s de mémoire ; sinon secrets, sinon valeurs par défaut
+let limCache: { t: number; v: Record<string, number> } = { t: 0, v: {} };
+async function limitesAdmin(): Promise<Record<string, number>> {
+  if (Date.now() - limCache.t < 60000) return limCache.v;
+  try { const r = await rpc("gratuit_limites_get", {}); limCache = { t: Date.now(), v: (r && typeof r === "object") ? r as Record<string, number> : {} }; }
+  catch (_e) { limCache = { t: Date.now() - 50000, v: limCache.v }; }
+  return limCache.v;
+}
+async function limiteJour(kg: string): Promise<number> {
   const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf: 4 };
+  const adm = Number((await limitesAdmin())[kg] || 0);
+  if (adm > 0) return Math.max(1, Math.min(200, adm));
   const env = Number(Deno.env.get("PLAY_GRATUIT_" + kg.toUpperCase()) || (kg === "scan" ? Deno.env.get("SCAN_GRATUIT_JOUR") : "") || 0);
   return Math.max(1, Math.min(200, env > 0 ? env : defaut[kg] || 5));
 }
@@ -118,7 +128,7 @@ export const handler = async (req: Request): Promise<Response> => {
   // Le drapeau « play » dans la demande active aussi les moteurs de ton serveur (lecture, correcteur, contours fins) ; sans lui, tout reste comme avant.
   const kg = kindGratuit(kind);
   if (kg && b.payload?.play === true) {
-    const max = limiteJour(kg), gm = Math.max(0, Math.min(100000, Number(Deno.env.get("FREE_PLAFOND_JOUR") || 3000)));
+    const max = await limiteJour(kg), gm = Math.max(0, Math.min(100000, Number(Deno.env.get("FREE_PLAFOND_JOUR") || 3000)));
     if (!device) return J({ ok: false, error: "service_non_disponible", debite: false }, 400);
     try {
       const cfg = await rpc("get_ia", {});
