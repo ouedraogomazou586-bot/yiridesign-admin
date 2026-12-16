@@ -2,6 +2,7 @@
 import { CORS, J, rpc } from "./commun.ts";
 import * as gemini from "./gemini.ts";
 import * as serveur from "./serveur.ts";
+import * as cf from "./cloudflare.ts";
 
 async function clipSvc(_p: any) { throw new Error("service_non_disponible"); }
 async function payantAUnite(_p: any) { return {}; }   // services « app_… » : on retire seulement les crédits
@@ -22,6 +23,8 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   affiche_ia: gemini.afficheIA, // Gemini (affiche ultra réaliste) : crédit retiré seulement si l'image est prête
   ocr: async (p) => { if (p?.play !== true) return await gemini.ocr(p); try { return await serveur.ocr(p); } catch (_) { return await gemini.ocr(p); } }, // ton serveur d'abord (0 F), Gemini si la lecture est trop incertaine
   doc: gemini.doc,       // Gemini
+  cf_texte: cf.texte,    // Cloudflare (gratuit) : textes des affiches métier, version Play et APK seulement
+  cf_image: cf.image,    // Cloudflare (gratuit) : fond réaliste des affiches métier, version Play et APK seulement
   clip: clipSvc,
 };
 
@@ -43,12 +46,12 @@ const APRES = new Set(["bg", "studio", "studio_ia", "affiche_ia", "costume", "sc
 
 // Services offerts dans la version Play (avec publicité), et leur limite par jour et par appareil (réglable par les secrets PLAY_GRATUIT_SCAN, _OCR, _BG, _CORR)
 function kindGratuit(kind: string): string {
-  if (kind === "scan" || kind === "ocr" || kind === "bg" || kind === "pdf") return kind;
+  if (kind === "scan" || kind === "ocr" || kind === "bg" || kind === "pdf" || kind === "cf_texte" || kind === "cf_image") return kind;
   if (/^corr[1-4]$/.test(kind) || kind === "corr_essai") return "corr";
   return "";
 }
 function limiteJour(kg: string): number {
-  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5 };
+  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf_texte: 5, cf_image: 2 };
   const env = Number(Deno.env.get("PLAY_GRATUIT_" + kg.toUpperCase()) || (kg === "scan" ? Deno.env.get("SCAN_GRATUIT_JOUR") : "") || 0);
   return Math.max(1, Math.min(200, env > 0 ? env : defaut[kg] || 5));
 }
