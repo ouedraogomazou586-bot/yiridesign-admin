@@ -76,21 +76,19 @@ function promptAtelier(p: any): string {
 export async function image(p: any) {
   if (p?.svcId) {
     const pr = promptAtelier(p);
-    await reserve(false);
+    await reserve(true);
     const r = await cf(Deno.env.get("CF_IMAGE_MODEL") || "@cf/black-forest-labs/flux-1-schnell", { prompt: pr, steps: 4 });
     const im = String(r?.image || "");
     if (im.length < 2000) throw new Error("reponse_vide");
-    try { await reserve(true); } catch (_) { /* compteur indisponible : le résultat est livré quand même */ }
     return { image: im, mime: "image/jpeg", fournisseur: "cloudflare" };
   }
   const ty = TYPES[String(p?.type || "")];
   const sc = ty || SCENES[String(p?.metier || "")] || SCENES.autre;
-  await reserve(false);
+  await reserve(true);
   const prompt = `${ty ? "High quality realistic background image of" : "Photorealistic professional photograph of"} ${sc[1]}, soft natural light, shallow depth of field, wide composition with empty space, no text, no letters, no logos, no people, background image for an advertising poster`;
   const res = await cf(Deno.env.get("CF_IMAGE_MODEL") || "@cf/black-forest-labs/flux-1-schnell", { prompt, steps: 4 });
   const img = String(res?.image || "");
   if (img.length < 2000) throw new Error("reponse_vide");
-  try { await reserve(true); } catch (_) { /* compteur indisponible : le résultat est livré quand même */ }
   return { image: img, mime: "image/jpeg", fournisseur: "cloudflare" };
 }
 
@@ -172,10 +170,9 @@ export async function texteLibre(system: string, user: string, maxTokens: number
 }
 
 export async function imageLibre(prompt: string): Promise<{ image: string; mime: string }> {
-  await reserve(false);
+  await reserve(true);
   const res = await cf(Deno.env.get("CF_IMAGE_MODEL") || "@cf/black-forest-labs/flux-1-schnell", { prompt: String(prompt).slice(0, 1800), steps: 4 });
   const img = String(res?.image || "");
   if (img.length < 2000) throw new Error("reponse_vide");
-  try { await reserve(true); } catch (_) { /* compteur indisponible : le résultat est livré quand même */ }
   return { image: img, mime: "image/jpeg" };
 }
