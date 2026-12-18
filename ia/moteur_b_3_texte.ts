@@ -4,10 +4,10 @@ import { viaPasserelle } from "./commun.ts";
 import { cfActif, cfSecours, texteLibre, redacPrompt, cleanRedac } from "./moteur_a.ts";
 import { buildScriptPrompt, cleanScript, buildImprovePrompt, cleanImprove, buildTextPrompt } from "./moteur_b_2_prompts.ts";
 
-// moteur A d'abord (gratuit) pour le texte des affiches ; moteur B en secours. La voix off reste chez moteur B.
-async function texteIA(system: string, user: string, maxTokens: number, cf: boolean): Promise<{ t: string; f: string }> {
+// moteur A d'abord (gratuit) pour le texte des affiches et le texte de la voix off ; moteur B en secours.
+async function texteIA(system: string, user: string, maxTokens: number, cf: boolean, modele?: string): Promise<{ t: string; f: string }> {
   if (cf && cfActif()) {
-    try { return { t: await texteLibre(system, user, maxTokens), f: "cloudflare" }; }
+    try { return { t: await texteLibre(system, user, maxTokens, modele), f: "cloudflare" }; }
     catch (e) { console.log("moteur A texte : " + String((e as Error).message || e).slice(0, 60)); if (!cfSecours()) throw e; }
   }
   return { t: await moteurBTexte(system, user, maxTokens), f: "gemini" };
@@ -39,10 +39,13 @@ export async function text(p: any) {
     return { texte: t, fournisseur: r.f };
   }
   if (p.script) {                       // texte de la voix off
+    // Cloudflare d'abord (modèle plus grand que pour les affiches : meilleur français ; secret CF_SCRIPT_MODEL pour en changer), moteur B en secours
     const { system, user, max } = buildScriptPrompt(p);
-    const t = cleanScript(await moteurBTexte(system, user, 600), max);
+    let r = await texteIA(system, user, 600, true, Deno.env.get("CF_SCRIPT_MODEL") || "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+    let t = cleanScript(r.t, max);
+    if (t.length < 20 && r.f === "cloudflare" && cfSecours()) { r = { t: await moteurBTexte(system, user, 600), f: "gemini" }; t = cleanScript(r.t, max); }
     if (t.length < 5) throw new Error("reponse_vide");
-    return { texte: t };
+    return { texte: t, fournisseur: r.f };
   }
   if (p.improve) {                      // « Améliorer avec l'IA » des affiches
     const { system, user } = buildImprovePrompt(p);

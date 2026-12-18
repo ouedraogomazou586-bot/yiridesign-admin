@@ -161,8 +161,8 @@ export async function texte(p: any) {
 export const cfActif = () => !!Deno.env.get("CF_ACCOUNT_ID") && !!Deno.env.get("CF_AI_TOKEN") && String(Deno.env.get("CF_REMPLACE") || "").toLowerCase() !== "non";
 export const cfSecours = () => String(Deno.env.get("CF_SECOURS_GEMINI") || "").toLowerCase() !== "non";
 
-export async function texteLibre(system: string, user: string, maxTokens: number): Promise<string> {
-  const res = await cf(Deno.env.get("CF_TEXT_MODEL") || "@cf/meta/llama-3.1-8b-instruct", { messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: maxTokens, temperature: 0.7 });
+export async function texteLibre(system: string, user: string, maxTokens: number, modele?: string): Promise<string> {
+  const res = await cf(modele || Deno.env.get("CF_TEXT_MODEL") || "@cf/meta/llama-3.1-8b-instruct", { messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: maxTokens, temperature: 0.7 });
   const r = res?.response;
   const t = (typeof r === "string" ? r : r ? JSON.stringify(r) : "").trim();
   if (!t) throw new Error("reponse_vide");
@@ -205,4 +205,28 @@ export async function voix(p: any) {
   const u = new Uint8Array(await r.arrayBuffer());
   if (u.length < 500) throw new Error("voix_cf_vide");
   return { audio: bytesToB64(u), mime: ct || "audio/mpeg", fournisseur: "cloudflare" };
+}
+
+// ===================== SOUS-TITRES CALÉS SUR LA VOIX (Cloudflare Whisper) =====================
+// L'application envoie la voix off (petit fichier WAV en base64) et son texte ; Whisper renvoie l'instant où chaque mot est prononcé.
+// Réglages facultatifs : CF_WHISPER_MODEL (par défaut @cf/openai/whisper-large-v3-turbo).
+export async function calage(p: any) {
+  const audio = String(p?.audio || "");
+  if (audio.length < 2000) throw new Error("audio_vide");
+  if (audio.length > 6_000_000) throw new Error("audio_trop_long");
+  const lang = String(p?.lang || "").toLowerCase().slice(0, 2);   // sans langue : Whisper la reconnaît seul
+  const corps: Record<string, unknown> = { audio, task: "transcribe" };
+  if (/^[a-z]{2}$/.test(lang)) corps.language = lang;
+  const txt = String(p?.texte || "").replace(/\s+/g, " ").trim().slice(0, 600);
+  if (txt) corps.initial_prompt = txt;
+  const res = await cf(Deno.env.get("CF_WHISPER_MODEL") || "@cf/openai/whisper-large-v3-turbo", corps);
+  const brut: any[] = [];
+  if (Array.isArray(res?.segments)) for (const sg of res.segments) for (const w of (sg?.words || [])) brut.push(w);
+  if (!brut.length && Array.isArray(res?.words)) brut.push(...res.words);
+  const mots = brut
+    .map((w) => [String(w?.word ?? w?.text ?? "").trim().slice(0, 40), Math.round(Number(w?.start) * 100) / 100, Math.round(Number(w?.end) * 100) / 100])
+    .filter((m) => m[0] && isFinite(m[1] as number) && isFinite(m[2] as number))
+    .slice(0, 3000);
+  if (!mots.length) throw new Error("reponse_vide");
+  return { mots, fournisseur: "cloudflare" };
 }
