@@ -14,7 +14,7 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   bg: serveur.bg,        // ton serveur seul (0 F), jamais moteur C
   pdf: serveur.pdf,      // Word / Excel / PowerPoint → PDF sur ton serveur (0 F) : crédit retiré seulement si le PDF est prêt
   scan: serveur.scan,    // scanner HD sur ton serveur (0 F) : crédit retiré seulement si la page est prête
-  studio: (p) => serveur.bg(p, "photoroom_seul"), // Portrait studio : moteur C uniquement (pas de secours serveur)
+  studio: (p) => serveur.bg(p, "cloudflare"), // Portrait studio : Cloudflare Images d'abord (gratuit), moteur C en secours ; sans secrets DETOURAGE_CF_* : moteur C seul, comme avant
   fond: moteurB.fond,     // moteur B
   logo: moteurB.logo,     // moteur B
   retouche: moteurB.retouche, // moteur B
