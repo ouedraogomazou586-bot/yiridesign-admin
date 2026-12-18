@@ -23,7 +23,7 @@ async function viaCloudflare(bytes: Uint8Array, ms: number) {
   return { image: bytesToB64(out), mime: "image/png", fournisseur: "cloudflare" };
 }
 
-export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_seul" | "cloudflare" = "serveur") {
+export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_seul" | "cloudflare" | "cloudflare_seul" = "serveur") {
   const portrait = p?.mode === "portrait"; // photo d'identité : modèle portrait rapide, TON serveur uniquement
   const objet = p?.mode === "objet";       // produits et objets : modèle objet rapide (U²-Net), TON serveur
   const xmode = portrait ? "portrait" : objet ? "objet" : "";
@@ -52,6 +52,11 @@ export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_s
     return { image: bytesToB64(new Uint8Array(await r.arrayBuffer())), mime: "image/png", fournisseur: "photoroom" };
   };
 
+  // Détourage gratuit (costume de la photo) : Cloudflare SEUL, jamais de service payant ; en cas d'échec l'application utilise son détourage du téléphone
+  if (premier === "cloudflare_seul") {
+    if (!cfDetourageActif()) throw new Error("fournisseur_non_configure");
+    return await viaCloudflare(bytes, 45_000);
+  }
   // Portrait studio : Cloudflare d'abord (gratuit), puis Photoroom (moteur C) en secours ; jamais ton serveur
   if (premier === "cloudflare") {
     let err: unknown = new Error("fournisseur_non_configure");

@@ -14,6 +14,7 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   bg: serveur.bg,        // ton serveur seul (0 F), jamais moteur C
   pdf: serveur.pdf,      // Word / Excel / PowerPoint → PDF sur ton serveur (0 F) : crédit retiré seulement si le PDF est prêt
   scan: serveur.scan,    // scanner HD sur ton serveur (0 F) : crédit retiré seulement si la page est prête
+  detour: (p) => serveur.bg(p, "cloudflare_seul"), // détourage Cloudflare gratuit (tête nette pour le costume de la photo), sans secours payant
   studio: (p) => serveur.bg(p, "cloudflare"), // Portrait studio : Cloudflare Images d'abord (gratuit), moteur C en secours ; sans secrets DETOURAGE_CF_* : moteur C seul, comme avant
   fond: moteurB.fond,     // moteur B
   logo: moteurB.logo,     // moteur B
@@ -46,7 +47,7 @@ const APRES = new Set(["bg", "studio", "studio_ia", "affiche_ia", "costume", "sc
 
 // Services offerts dans la version Play (avec publicité), et leur limite par jour et par appareil (réglable par les secrets PLAY_GRATUIT_SCAN, _OCR, _BG, _CORR)
 function kindGratuit(kind: string): string {
-  if (kind === "scan" || kind === "ocr" || kind === "bg" || kind === "pdf" || kind === "studio") return kind;
+  if (kind === "scan" || kind === "ocr" || kind === "bg" || kind === "pdf" || kind === "studio" || kind === "detour") return kind;
   if (kind === "cf_texte" || kind === "cf_image") return "cf";   // un seul compteur pour les créations IA gratuites (texte ou fond)
   if (/^corr[1-4]$/.test(kind) || kind === "corr_essai") return "corr";
   return "";
@@ -60,7 +61,7 @@ async function limitesAdmin(): Promise<Record<string, number>> {
   return limCache.v;
 }
 async function limiteJour(kg: string): Promise<number> {
-  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf: 4, studio: 5 };
+  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf: 4, studio: 5, detour: 10 };
   const adm = Number((await limitesAdmin())[kg] || 0);
   if (adm > 0) return Math.max(1, Math.min(200, adm));
   const env = Number(Deno.env.get("PLAY_GRATUIT_" + kg.toUpperCase()) || (kg === "scan" ? Deno.env.get("SCAN_GRATUIT_JOUR") : "") || 0);
@@ -149,7 +150,10 @@ export const handler = async (req: Request): Promise<Response> => {
   if (kg && b.payload?.play === true) {
     const max = await limiteJour(kg);
     // Portrait studio gratuit : plafond global propre (150 par jour par défaut, secret STUDIO_PLAFOND_JOUR), pour rester dans les 5 000 détourages gratuits par mois de Cloudflare et limiter le secours payant Photoroom
-    const gm = Math.max(0, Math.min(100000, Number((kg === "studio" ? Deno.env.get("STUDIO_PLAFOND_JOUR") || 150 : 0) || Deno.env.get("FREE_PLAFOND_JOUR") || 3000)));
+    // Portrait studio et détourage Cloudflare : un plafond global COMMUN (160 par jour par défaut, secret CF_IMAGES_PLAFOND_JOUR), pour rester sous les 5 000 détourages gratuits par mois de Cloudflare
+    const cfImg = kg === "studio" || kg === "detour";
+    const gm = Math.max(0, Math.min(100000, Number((cfImg ? Deno.env.get("CF_IMAGES_PLAFOND_JOUR") || Deno.env.get("STUDIO_PLAFOND_JOUR") || 160 : 0) || Deno.env.get("FREE_PLAFOND_JOUR") || 3000)));
+    const gk = cfImg ? "g_cfimg" : "g_" + kg;
     if (!device) return J({ ok: false, error: "service_non_disponible", debite: false }, 400);
     const ts = await verifierTurnstile(b.payload?.ts, (req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "").split(",")[0].trim());
     if (ts !== "off") {
@@ -162,11 +166,11 @@ export const handler = async (req: Request): Promise<Response> => {
       const cfg = await rpc("get_ia", {});
       if (cfg?.actif !== true) return J({ ok: false, error: "ia_inactive", debite: false }, 402);
       // Réservation AVANT le travail (opération atomique côté base) : des demandes lancées en parallèle ne peuvent plus passer toutes la vérification.
-      if (gm > 0) { const g0 = await rpc("ia_gratuit", { p_device: "__global", p_kind: "g_" + kg, p_max: gm, p_prendre: false }); if (!g0?.ok) return J({ ok: false, error: "service_sature", debite: false, reste: 0 }, 429); }
+      if (gm > 0) { const g0 = await rpc("ia_gratuit", { p_device: "__global", p_kind: gk, p_max: gm, p_prendre: false }); if (!g0?.ok) return J({ ok: false, error: "service_sature", debite: false, reste: 0 }, 429); }
       pr = await rpc("ia_gratuit", { p_device: device, p_kind: kg, p_max: max, p_prendre: true });
       if (!pr?.ok) return J({ ok: false, error: "limite_du_jour", debite: false, reste: 0 }, 429);
       // Plafond global par jour (tous les appareils) : le numéro d'appareil est déclaré par l'application, un tricheur pourrait en inventer à l'infini.
-      if (gm > 0) { const g = await rpc("ia_gratuit", { p_device: "__global", p_kind: "g_" + kg, p_max: gm, p_prendre: true }); if (!g?.ok) return J({ ok: false, error: "service_sature", debite: false, reste: 0 }, 429); }
+      if (gm > 0) { const g = await rpc("ia_gratuit", { p_device: "__global", p_kind: gk, p_max: gm, p_prendre: true }); if (!g?.ok) return J({ ok: false, error: "service_sature", debite: false, reste: 0 }, 429); }
     } catch (_e) { return J({ ok: false, error: "service_non_disponible", debite: false }, 503); }
     let out: Record<string, unknown>;
     try { out = await svc({ ...(b.payload || {}), play: true }) as Record<string, unknown>; }
