@@ -2,7 +2,7 @@
 // Secrets (à saisir toi-même dans Supabase > Edge Functions > Secrets, jamais ailleurs) : CF_ACCOUNT_ID, CF_AI_TOKEN
 // Réglages facultatifs : CF_TEXT_MODEL, CF_IMAGE_MODEL, CF_PLAFOND_IMAGE_JOUR (total par jour pour tous les clients, 30 par défaut)
 // Le client ne choisit QUE le métier dans une liste : aucun texte libre n'arrive jusqu'au modèle.
-import { rpc } from "./commun.ts";
+import { rpc, viaPasserelle } from "./commun.ts";
 
 const SCENES: Record<string, [string, string]> = {
   tel: ["Réparation de téléphones", "a clean phone repair workbench with smartphones, tiny screwdrivers and a magnifier"],
@@ -37,7 +37,7 @@ const net = (s: unknown, n: number) => String(s ?? "").replace(/[\u0000-\u001f<>
 async function cf(model: string, body: unknown): Promise<any> {
   const id = Deno.env.get("CF_ACCOUNT_ID"), tk = Deno.env.get("CF_AI_TOKEN");
   if (!id || !tk) throw new Error("fournisseur_non_configure");
-  const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${id}/ai/run/${model}`, {
+  const r = await viaPasserelle(`https://api.cloudflare.com/client/v4/accounts/${id}/ai/run/${model}`, {
     method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" },
     body: JSON.stringify(body), signal: AbortSignal.timeout(50_000),
   });

@@ -3,6 +3,7 @@
 // L'image est toujours reçue en base64 (avec ou sans le début « data:image/…;base64, »).
 
 import { avecSecours, CHAINE_TEXTE, CHAINE_IMAGE } from "./modeles.ts";
+import { viaPasserelle } from "./commun.ts";
 import { cfActif, cfSecours, imageLibre } from "./moteur_a.ts";
 const API = "https://generativelanguage.googleapis.com/v1beta/models/";
 const net = (s: unknown, n: number) => String(s ?? "").replace(/[\u0000-\u001f<>{}`]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
@@ -15,7 +16,7 @@ function nettoyerImage(s: unknown): string {
 }
 async function appeler(chaine: string[], body: unknown): Promise<any> {
   const key = Deno.env.get("GEMINI_API_KEY"); if (!key) throw new Error("fournisseur_non_configure");
-  return await avecSecours(chaine, (m) => fetch(`${API}${m}:generateContent`, {
+  return await avecSecours(chaine, (m) => viaPasserelle(`${API}${m}:generateContent`, {
     method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" }, body: JSON.stringify(body),
   }), (r) => r.json(), "fournisseur_");
 }

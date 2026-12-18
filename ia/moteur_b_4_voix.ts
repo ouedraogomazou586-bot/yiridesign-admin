@@ -1,5 +1,5 @@
 // MOTEUR B 4/4 : voix off
-import { b64ToBytes, bytesToB64 } from "./commun.ts";
+import { b64ToBytes, bytesToB64, viaPasserelle } from "./commun.ts";
 import { wavFromPcm, resoudreTon } from "./moteur_b_1_reglages.ts";
 
 import { avecSecours, CHAINE_VOIX_SECOURS } from "./modeles.ts";
@@ -77,7 +77,7 @@ function preparerTexte(texte: string, ton: string): string {
 
 
 async function voixInteractions(texte: string, voix: string, consigne: string): Promise<string> {
-  const r = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+  const r = await viaPasserelle("https://generativelanguage.googleapis.com/v1beta/interactions", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": Deno.env.get("GEMINI_API_KEY")! },
     body: JSON.stringify({
@@ -103,7 +103,7 @@ async function voixSecours(texte: string, homme: boolean): Promise<string> {
     contents: [{ parts: [{ text: texte }] }],
     generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: homme ? "Charon" : "Kore" } } } },
   });
-  const j = await avecSecours(CHAINE_VOIX_SECOURS(), (m) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+  const j = await avecSecours(CHAINE_VOIX_SECOURS(), (m) => viaPasserelle(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
     method: "POST", headers: { "x-goog-api-key": Deno.env.get("GEMINI_API_KEY")!, "Content-Type": "application/json" }, body,
   }), (r) => r.json(), "fournisseur_voix_");
   const d = j?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data; if (!d) throw new Error("fournisseur_voix_vide");
