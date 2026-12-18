@@ -46,7 +46,7 @@ const APRES = new Set(["bg", "studio", "studio_ia", "affiche_ia", "costume", "sc
 
 // Services offerts dans la version Play (avec publicité), et leur limite par jour et par appareil (réglable par les secrets PLAY_GRATUIT_SCAN, _OCR, _BG, _CORR)
 function kindGratuit(kind: string): string {
-  if (kind === "scan" || kind === "ocr" || kind === "bg" || kind === "pdf") return kind;
+  if (kind === "scan" || kind === "ocr" || kind === "bg" || kind === "pdf" || kind === "studio") return kind;
   if (kind === "cf_texte" || kind === "cf_image") return "cf";   // un seul compteur pour les créations IA gratuites (texte ou fond)
   if (/^corr[1-4]$/.test(kind) || kind === "corr_essai") return "corr";
   return "";
@@ -60,7 +60,7 @@ async function limitesAdmin(): Promise<Record<string, number>> {
   return limCache.v;
 }
 async function limiteJour(kg: string): Promise<number> {
-  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf: 4 };
+  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf: 4, studio: 5 };
   const adm = Number((await limitesAdmin())[kg] || 0);
   if (adm > 0) return Math.max(1, Math.min(200, adm));
   const env = Number(Deno.env.get("PLAY_GRATUIT_" + kg.toUpperCase()) || (kg === "scan" ? Deno.env.get("SCAN_GRATUIT_JOUR") : "") || 0);
@@ -147,7 +147,9 @@ export const handler = async (req: Request): Promise<Response> => {
   // Le drapeau « play » dans la demande active aussi les moteurs de ton serveur (lecture, correcteur, contours fins) ; sans lui, tout reste comme avant.
   const kg = kindGratuit(kind);
   if (kg && b.payload?.play === true) {
-    const max = await limiteJour(kg), gm = Math.max(0, Math.min(100000, Number(Deno.env.get("FREE_PLAFOND_JOUR") || 3000)));
+    const max = await limiteJour(kg);
+    // Portrait studio gratuit : plafond global propre (150 par jour par défaut, secret STUDIO_PLAFOND_JOUR), pour rester dans les 5 000 détourages gratuits par mois de Cloudflare et limiter le secours payant Photoroom
+    const gm = Math.max(0, Math.min(100000, Number((kg === "studio" ? Deno.env.get("STUDIO_PLAFOND_JOUR") || 150 : 0) || Deno.env.get("FREE_PLAFOND_JOUR") || 3000)));
     if (!device) return J({ ok: false, error: "service_non_disponible", debite: false }, 400);
     const ts = await verifierTurnstile(b.payload?.ts, (req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "").split(",")[0].trim());
     if (ts !== "off") {
