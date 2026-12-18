@@ -5,7 +5,25 @@ import { b64ToBytes, bytesToB64, rpc, viaPasserelle } from "./commun.ts";
 
 // premier : "serveur" = ton serveur SEUL (0 F) ; "photoroom" = moteur C puis ton serveur ; "photoroom_seul" = moteur C seul.
 // Si le premier choix échoue ou n'a plus de crédit, l'autre prend le relais : le client est servi quand même.
-export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_seul" = "serveur") {
+// ===== Détourage par Cloudflare Images (Worker « yiri-detourage », modèle BiRefNet) =====
+// Secrets : DETOURAGE_CF_URL (adresse du Worker) et DETOURAGE_CF_KEY (même valeur que la variable CLE du Worker).
+// Gratuit jusqu'à 5 000 photos par mois ; au-delà, ou en cas d'échec, Photoroom prend le relais.
+export const cfDetourageActif = () => !!(Deno.env.get("DETOURAGE_CF_URL") && Deno.env.get("DETOURAGE_CF_KEY"));
+async function viaCloudflare(bytes: Uint8Array, ms: number) {
+  const url = Deno.env.get("DETOURAGE_CF_URL")!.replace(/\/+$/, "") + "/detourer";
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "x-cle": Deno.env.get("DETOURAGE_CF_KEY")!, "Content-Type": "image/jpeg" },
+    body: bytes, signal: AbortSignal.timeout(ms),
+  });
+  if (!r.ok) throw new Error("cf_detourage_" + r.status);
+  if (!String(r.headers.get("content-type") || "").includes("image/png")) throw new Error("cf_detourage_format");
+  const out = new Uint8Array(await r.arrayBuffer());
+  if (out.length < 1000) throw new Error("cf_detourage_vide");
+  return { image: bytesToB64(out), mime: "image/png", fournisseur: "cloudflare" };
+}
+
+export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_seul" | "cloudflare" = "serveur") {
   const portrait = p?.mode === "portrait"; // photo d'identité : modèle portrait rapide, TON serveur uniquement
   const objet = p?.mode === "objet";       // produits et objets : modèle objet rapide (U²-Net), TON serveur
   const xmode = portrait ? "portrait" : objet ? "objet" : "";
@@ -34,6 +52,16 @@ export async function bg(p: any, premier: "serveur" | "photoroom" | "photoroom_s
     return { image: bytesToB64(new Uint8Array(await r.arrayBuffer())), mime: "image/png", fournisseur: "photoroom" };
   };
 
+  // Portrait studio : Cloudflare d'abord (gratuit), puis Photoroom (moteur C) en secours ; jamais ton serveur
+  if (premier === "cloudflare") {
+    let err: unknown = new Error("fournisseur_non_configure");
+    if (cfDetourageActif()) {
+      try { return await viaCloudflare(bytes, 45_000); }
+      catch (e) { err = e; console.error("détourage Cloudflare en échec, secours Photoroom :", e instanceof Error ? e.message : e); }
+    }
+    if (prk) { const out = await viaMoteurC(cfDetourageActif() ? 40_000 : 25_000); return cfDetourageActif() ? { ...out, secours: true } : out; }
+    throw err;
+  }
   const ordre: string[] = [];
   const seul = premier === "photoroom_seul"; // Portrait studio : moteur C uniquement, ton serveur ne sait pas faire la lumière
   // v465 : plus de secours moteur C pour le détourage normal (tu ne paies moteur C que pour les services qui l'utilisent exprès)
