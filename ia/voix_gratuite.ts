@@ -102,7 +102,7 @@ export async function voixGratuite(texte: string, nomApp: string, ton: string): 
     catch (e) { console.log("voix Deepgram : " + String((e as Error).message).slice(0, 60)); }
   }
   if (lc === "fr-FR" && Deno.env.get("KOKORO") !== "non" && Deno.env.get("DETOURAGE_URL")) {
-    try { return { audio: await voixKokoro(prononcerFr(t)), mime: "audio/wav", fournisseur: "kokoro" }; }
+    try { return { audio: await voixKokoro(prononcerFr(t, "séfa")), mime: "audio/wav", fournisseur: "kokoro" }; }
     catch (e) { console.log("voix Kokoro : " + String((e as Error).message).slice(0, 60)); }
   }
   if (Deno.env.get("AZURE_SPEECH_KEY") && Deno.env.get("AZURE_SPEECH_REGION") && await reserver("tts_azure", t.length, 480_000)) {
