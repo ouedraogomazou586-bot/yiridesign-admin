@@ -1,0 +1,12 @@
+// Worker « yiri-detourage » : déployé automatiquement par Cloudflare Workers Builds à chaque mise à jour de ce dossier.
+{
+  "name": "yiri-detourage",
+  "main": "detourage-worker.js",
+  "compatibility_date": "2026-12-18",
+  "workers_dev": true,
+  // garde les variables réglées dans le tableau de bord (CLE)
+  "keep_vars": true,
+  "ai": { "binding": "AI" },
+  "images": { "binding": "IMAGES" },
+  "observability": { "enabled": true }
+}
