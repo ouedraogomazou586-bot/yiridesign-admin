@@ -226,3 +226,18 @@ export async function pdf(p: any) {
   if (!j?.ok || !j?.pdf) throw new Error("pdf_vide");
   return { pdf: j.pdf, mime: "application/pdf", fournisseur: "serveur" };
 }
+
+// Voix off française gratuite sur ton serveur (Kokoro, licence Apache 2.0) : installée par « bash modele.sh voix »
+export async function voixKokoro(texte: string): Promise<string> {
+  const url = Deno.env.get("DETOURAGE_URL"), rk = Deno.env.get("RELAY_KEY");
+  if (!url || !rk) throw new Error("fournisseur_non_configure");
+  const r = await fetch(url.replace(/\/+$/, "") + "/voix", {
+    method: "POST", headers: { "x-relay-key": rk, "Content-Type": "application/json" },
+    body: JSON.stringify({ texte: String(texte).slice(0, 900) }),
+    signal: AbortSignal.timeout(110_000),
+  });
+  if (!r.ok) throw new Error("kokoro_" + r.status);
+  const j = await r.json();
+  if (!j?.ok || !j.audio) throw new Error("kokoro_vide");
+  return String(j.audio);
+}

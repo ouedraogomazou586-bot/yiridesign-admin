@@ -1,8 +1,12 @@
-// VOIX OFF GRATUITES : Google Cloud Text-to-Speech (voix Chirp 3 HD) d'abord, Microsoft Azure (offre F0) ensuite.
+// VOIX OFF GRATUITES, dans cet ordre : Google Cloud (Chirp 3 HD), Deepgram (Aura-2, crédit gratuit de 200 $), Kokoro sur ton serveur (gratuit, illimité),
+// puis Microsoft Azure (offre F0). Chaque fournisseur est ignoré tant que sa clé n'est pas réglée.
+// Deepgram : secret DEEPGRAM_API_KEY ; plafond DEEPGRAM_TTS_PLAFOND_MOIS (400 000 caractères par mois par défaut, pour faire durer le crédit).
+// Kokoro : rien à régler côté Supabase (il utilise DETOURAGE_URL et RELAY_KEY) ; KOKORO=non pour le couper.
 // Secrets : GOOGLE_TTS_KEY ; AZURE_SPEECH_KEY + AZURE_SPEECH_REGION (ex. « westeurope »).
 // Plafonds mensuels (caractères) : GOOGLE_TTS_PLAFOND_MOIS (900 000 par défaut, sous le million gratuit),
 // AZURE_TTS_PLAFOND_MOIS (480 000 par défaut, sous les 500 000 gratuits). Plafond atteint : la voix passe au fournisseur suivant.
 import { rpc } from "./commun.ts";
+import { voixKokoro } from "./serveur.ts";
 
 // Voix de l'application → voix Google (Chirp 3 HD) et sexe (pour Azure), d'après le timbre affiché dans l'application
 const CARTE: Record<string, { g: string; f: boolean }> = {
@@ -30,7 +34,8 @@ function langue(t: string): string {
 }
 
 async function reserver(cle: string, n: number, defaut: number): Promise<boolean> {
-  const max = Math.max(0, Number(Deno.env.get(cle === "tts_google" ? "GOOGLE_TTS_PLAFOND_MOIS" : "AZURE_TTS_PLAFOND_MOIS") || defaut));
+  const nom = cle === "tts_google" ? "GOOGLE_TTS_PLAFOND_MOIS" : cle === "tts_deepgram" ? "DEEPGRAM_TTS_PLAFOND_MOIS" : "AZURE_TTS_PLAFOND_MOIS";
+  const max = Math.max(0, Number(Deno.env.get(nom) || defaut));
   try { const r = await rpc("ia_compteur_mois", { p_cle: cle, p_ajout: n, p_max: max }); return r?.ok === true; }
   catch (e) { console.log("compteur voix indisponible : " + String((e as Error).message).slice(0, 80)); return false; }  // sans compteur : on ne prend aucun risque
 }
@@ -47,6 +52,21 @@ async function google(texte: string, nomApp: string): Promise<string> {
   const j = await r.json();
   if (!j?.audioContent) throw new Error("google_tts_vide");
   return j.audioContent;   // WAV (LINEAR16 avec en-tête) en base64
+}
+
+// Deepgram Aura-2 : voix françaises Agathe (femme) et Hector (homme) ; anglais : Thalia et Apollo
+async function deepgram(texte: string, nomApp: string): Promise<string> {
+  const f = (CARTE[nomApp] || CARTE.Koda).f, lc = langue(texte);
+  const modele = lc === "fr-FR" ? (f ? "aura-2-agathe-fr" : "aura-2-hector-fr") : (f ? "aura-2-thalia-en" : "aura-2-apollo-en");
+  const r = await fetch(`https://api.deepgram.com/v1/speak?model=${modele}&encoding=linear16&sample_rate=24000&container=wav`, {
+    method: "POST", headers: { Authorization: "Token " + Deno.env.get("DEEPGRAM_API_KEY"), "Content-Type": "application/json" },
+    body: JSON.stringify({ text: texte.slice(0, 1900) }), signal: AbortSignal.timeout(45_000),
+  });
+  if (!r.ok) throw new Error("deepgram_" + r.status);
+  const b = new Uint8Array(await r.arrayBuffer());
+  if (b.length < 2000) throw new Error("deepgram_vide");
+  let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -74,6 +94,15 @@ export async function voixGratuite(texte: string, nomApp: string, ton: string): 
   if (Deno.env.get("GOOGLE_TTS_KEY") && await reserver("tts_google", t.length, 900_000)) {
     try { return { audio: await google(t, nomApp), mime: "audio/wav", fournisseur: "google_tts" }; }
     catch (e) { console.log("voix Google : " + String((e as Error).message).slice(0, 60)); }
+  }
+  const lc = langue(t);
+  if (Deno.env.get("DEEPGRAM_API_KEY") && (lc === "fr-FR" || lc === "en-US") && await reserver("tts_deepgram", t.length, 400_000)) {
+    try { return { audio: await deepgram(t, nomApp), mime: "audio/wav", fournisseur: "deepgram_tts" }; }
+    catch (e) { console.log("voix Deepgram : " + String((e as Error).message).slice(0, 60)); }
+  }
+  if (lc === "fr-FR" && Deno.env.get("KOKORO") !== "non" && Deno.env.get("DETOURAGE_URL")) {
+    try { return { audio: await voixKokoro(t), mime: "audio/wav", fournisseur: "kokoro" }; }
+    catch (e) { console.log("voix Kokoro : " + String((e as Error).message).slice(0, 60)); }
   }
   if (Deno.env.get("AZURE_SPEECH_KEY") && Deno.env.get("AZURE_SPEECH_REGION") && await reserver("tts_azure", t.length, 480_000)) {
     try { return { audio: await azure(t, nomApp, ton), mime: "audio/wav", fournisseur: "azure_tts" }; }
