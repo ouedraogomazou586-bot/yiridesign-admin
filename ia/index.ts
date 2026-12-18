@@ -97,6 +97,24 @@ async function soldeMoteurC() {
   return { ok: true, disponibles: j?.images?.available ?? null, inclus: j?.images?.subscription ?? null, plan: j?.plan ?? null };
 }
 
+// ===== Turnstile (Cloudflare) : vérifie qu'un vrai humain demande un service GRATUIT =====
+// Secrets : TURNSTILE_SECRET (clé secrète du widget) et TURNSTILE_MODE :
+//   absent ou "off" -> rien ne change ; "observer" -> on vérifie et on note le résultat, sans jamais bloquer ;
+//   "bloquer" -> une demande gratuite sans jeton valide est refusée (aucun essai compté, rien n'est débité).
+// Un jeton ne sert qu'une fois ; l'application en demande un par appel gratuit.
+export async function verifierTurnstile(jeton: unknown, ip: string): Promise<"off" | "ok" | "absent" | "invalide" | "erreur"> {
+  const mode = Deno.env.get("TURNSTILE_MODE") || "off", secret = Deno.env.get("TURNSTILE_SECRET");
+  if (mode === "off" || !secret) return "off";
+  const t = typeof jeton === "string" ? jeton.trim() : "";
+  if (!t || t.length > 2048) return "absent";
+  try {
+    const fd = new FormData(); fd.append("secret", secret); fd.append("response", t); if (ip) fd.append("remoteip", ip);
+    const r = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: fd, signal: AbortSignal.timeout(8_000) });
+    const j = await r.json();
+    return j?.success === true ? "ok" : "invalide";
+  } catch (_) { return "erreur"; }   // Cloudflare injoignable : jamais une raison de bloquer un vrai client
+}
+
 export const handler = async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return J({ ok: false, error: "methode" }, 405);
@@ -131,6 +149,12 @@ export const handler = async (req: Request): Promise<Response> => {
   if (kg && b.payload?.play === true) {
     const max = await limiteJour(kg), gm = Math.max(0, Math.min(100000, Number(Deno.env.get("FREE_PLAFOND_JOUR") || 3000)));
     if (!device) return J({ ok: false, error: "service_non_disponible", debite: false }, 400);
+    const ts = await verifierTurnstile(b.payload?.ts, (req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "").split(",")[0].trim());
+    if (ts !== "off") {
+      try { await rpc("ia_prov_log", { p_service: "turnstile", p_fournisseur: ts, p_ok: ts === "ok", p_ms: Date.now() - t0, p_secours: false }); } catch (_) {}
+      if ((ts === "absent" || ts === "invalide") && Deno.env.get("TURNSTILE_MODE") === "bloquer") return J({ ok: false, error: "verification_robot", debite: false }, 403);
+    }
+    if (b.payload && typeof b.payload === "object") delete b.payload.ts;
     let pr: any = null;
     try {
       const cfg = await rpc("get_ia", {});
