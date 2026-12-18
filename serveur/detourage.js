@@ -111,6 +111,7 @@ function send(res, st, body, type) { res.writeHead(st, { "Content-Type": type ||
 let MATTING = null; try { MATTING = require("./matting.js"); } catch (e) { console.log("contours fins absents :", e.message); }
 let GRAM = null; try { GRAM = require("./grammaire.js"); } catch (e) { console.log("correcteur absent :", e.message); }
 let CONV = null; try { CONV = require("./convertir.js"); } catch (e) { console.log("conversion PDF absente :", e.message); }
+let VOIX = null; try { VOIX = require("./voix.js"); } catch (e) { console.log("voix off absente :", e.code === "MODULE_NOT_FOUND" ? "voix.js non installé" : e.message); }
 let SCANNER = null; try { SCANNER = require("./scanner.js"); } catch (e) { console.log("scanner HD absent :", e.code === "MODULE_NOT_FOUND" ? "scanner.js non installé" : e.message); }
 // masque du papier pour le scanner : le modèle « objet » (U²-Net) ; sans lui, les coins sont ceux de l'application
 async function maskPapier(jpeg) {
@@ -130,9 +131,25 @@ http.createServer((req, res) => {
   if (req.method === "GET" && u === "/detourage/sante") {
     const base = { ok: true, attente: waiting, taille: SIZE, portrait: haveModnet(), objet: haveU2(), contours: !!MATTING };
     const non = Promise.resolve(false);
-    return Promise.all([GRAM ? GRAM.sante() : non, CONV ? CONV.sante() : non, SCANNER ? SCANNER.sante().catch(() => ({ ocr: false })) : non])
-      .then(([g, c, s]) => send(res, 200, { ...base, scanner: !!SCANNER, ...(s ? { ocr: s.ocr, langues: s.langues } : {}), grammaire: g, pdf: c }))
+    return Promise.all([GRAM ? GRAM.sante() : non, CONV ? CONV.sante() : non, SCANNER ? SCANNER.sante().catch(() => ({ ocr: false })) : non, VOIX ? VOIX.sante().catch(() => false) : non])
+      .then(([g, c, s, v]) => send(res, 200, { ...base, scanner: !!SCANNER, ...(s ? { ocr: s.ocr, langues: s.langues } : {}), grammaire: g, pdf: c, voix: v }))
       .catch(() => send(res, 200, base));
+  }
+  if (req.method === "POST" && u === "/detourage/voix") {   // voix off française gratuite (Kokoro)
+    if (!same(req.headers["x-relay-key"] || "", KEY)) return send(res, 401, { erreur: "cle" });
+    if (!VOIX || !VOIX.pret()) return send(res, 501, { erreur: "absent" });
+    if (waiting >= 3) return send(res, 503, { erreur: "occupe" });
+    const ps = []; let nn = 0, tooBig = false;
+    req.on("data", (d) => { nn += d.length; if (nn > 64 * 1024) { tooBig = true; req.destroy(); } else ps.push(d); });
+    req.on("end", () => {
+      if (tooBig) return;
+      let b; try { b = JSON.parse(Buffer.concat(ps).toString("utf8")); } catch (_) { return send(res, 400, { erreur: "json" }); }
+      const t0 = Date.now();
+      queue(() => Promise.race([VOIX.lire(b && b.texte, { vitesse: b && b.vitesse }), new Promise((_, r) => setTimeout(() => r(new Error("delai")), +process.env.VOIX_TIMEOUT || 100000))]))
+        .then((r) => { console.log("voix ok (" + r.secondes + " s d'audio)", Date.now() - t0, "ms"); send(res, 200, { ok: true, audio: r.wav.toString("base64"), mime: "audio/wav", secondes: r.secondes }); })
+        .catch((e) => { console.error("voix erreur", e && e.message); send(res, /texte_vide/.test(e && e.message) ? 422 : 500, { erreur: String(e && e.message || "echec").slice(0, 30) }); });
+    });
+    return;
   }
   if (req.method === "POST" && u === "/detourage/pdf") {
     if (!same(req.headers["x-relay-key"] || "", KEY)) return send(res, 401, { erreur: "cle" });

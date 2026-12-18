@@ -10,6 +10,7 @@
 #   bash modele.sh pdf        -> installe la conversion Word / Excel / PowerPoint vers PDF (LibreOffice)
 #   bash modele.sh ameliorer  -> met à jour la lecture du texte, les contours fins des portraits et installe le correcteur (LanguageTool)
 #   bash modele.sh scanner    -> installe le scanner HD (bords de la page, page propre, lecture du texte avec tesseract)
+#   bash modele.sh voix       -> installe la voix off française gratuite (Kokoro, ≈ 100 Mo)
 #   bash modele.sh normal     -> revient au réglage d'origine (1 cœur, 1024 px)
 # Le modèle allégé n'est jamais supprimé : on peut basculer dans les deux sens.
 set -e
@@ -159,6 +160,29 @@ EOF
     systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
     attendre || true; etat
     echo "Fais un Scanner HD, puis « bash modele.sh etat » : le temps total s'affiche (scanner ok … ms). Trop lent (plus de 40 s) ? Reviens avec :  bash modele.sh scanner-rapide" ;;
+  voix)
+    [ "$(id -u)" = 0 ] || { echo "À lancer en root."; exit 1; }
+    AV=$(df -BM --output=avail "$D" | tail -1 | tr -dc 0-9); [ "${AV:-0}" -ge 400 ] || { echo "Pas assez de place disque (400 Mo nécessaires)."; exit 1; }
+    echo "1/3 Programmes de la voix off…"
+    for f in detourage.js voix.js; do curl -fsSL "$RAW/$f" -o "$D/$f.new" && mv "$D/$f.new" "$D/$f" || { echo "ERREUR : $f non téléchargé."; exit 1; }; done
+    echo "2/3 Lecteur de sons (eSpeak NG)…"
+    cd "$D" && npm install --omit=dev --no-audit --no-fund --onnxruntime-node-install-cuda=skip phonemizer@^1.2.1 || { echo "ERREUR : phonemizer non installé."; exit 1; }; cd - >/dev/null
+    echo "3/3 Modèle Kokoro et voix française (≈ 95 Mo)…"
+    KH=https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main
+    mkdir -p "$D/kokoro"
+    [ -s "$D/kokoro/model.onnx" ] && [ "$(stat -c%s "$D/kokoro/model.onnx")" -gt 80000000 ] || curl -fL --retry 3 -o "$D/kokoro/model.onnx" "$KH/onnx/model_quantized.onnx" || { echo "ERREUR : modèle non téléchargé."; exit 1; }
+    curl -fsSL --retry 3 -o "$D/kokoro/tokenizer.json" "$KH/tokenizer.json" || { echo "ERREUR : tokenizer non téléchargé."; exit 1; }
+    curl -fsSL --retry 3 -o "$D/kokoro/ff_siwis.bin" "$KH/voices/ff_siwis.bin" || { echo "ERREUR : voix française non téléchargée."; exit 1; }
+    if [ "$(stat -c%s "$D/kokoro/model.onnx")" -lt 80000000 ]; then echo "ERREUR : modèle incomplet, relance la commande."; rm -f "$D/kokoro/model.onnx"; exit 1; fi
+    chown -R yirirelais "$D" 2>/dev/null || true
+    systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
+    attendre || true
+    echo "--- essai de la voix ---"
+    K=$(grep '^RELAY_KEY=' /etc/yiri-relais.env | cut -d= -f2)
+    curl -s -m 120 -X POST http://127.0.0.1:8081/detourage/voix -H "x-relay-key: $K" -H "content-type: application/json" \
+      -d '{"texte":"Bienvenue chez Yiri Design. Découvrez nos nouveaux pagnes à partir de cinq mille francs."}' | head -c 120; echo
+    journalctl -u yiri-detourage -n 20 --no-pager | grep -E "voix" | tail -3
+    echo "La voix off est prête si tu vois  {\"ok\":true,\"audio\":…  et  « voix ok »  ci-dessus." ;;
   scanner-rapide)
     [ "$(id -u)" = 0 ] || { echo "À lancer en root."; exit 1; }
     rm -f "$DROP/scanner.conf"; systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
@@ -166,5 +190,5 @@ EOF
   normal)
     rm -f "$DROP/vitesse.conf"; systemctl daemon-reload; T0=$(date "+%Y-%m-%d %H:%M:%S"); systemctl restart yiri-detourage
     attendre || true; etat ;;
-  *) echo "Usage : bash modele.sh etat | complet | lite | rapide | vite | portrait | objet | scanner | ameliorer | pdf | normal"; exit 1 ;;
+  *) echo "Usage : bash modele.sh etat | complet | lite | rapide | vite | portrait | objet | scanner | ameliorer | pdf | voix | normal"; exit 1 ;;
 esac
