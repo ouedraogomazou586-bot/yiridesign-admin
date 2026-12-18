@@ -1,0 +1,83 @@
+// VOIX OFF GRATUITES : Google Cloud Text-to-Speech (voix Chirp 3 HD) d'abord, Microsoft Azure (offre F0) ensuite.
+// Secrets : GOOGLE_TTS_KEY ; AZURE_SPEECH_KEY + AZURE_SPEECH_REGION (ex. « westeurope »).
+// Plafonds mensuels (caractères) : GOOGLE_TTS_PLAFOND_MOIS (900 000 par défaut, sous le million gratuit),
+// AZURE_TTS_PLAFOND_MOIS (480 000 par défaut, sous les 500 000 gratuits). Plafond atteint : la voix passe au fournisseur suivant.
+import { rpc } from "./commun.ts";
+
+// Voix de l'application → voix Google (Chirp 3 HD) et sexe (pour Azure), d'après le timbre affiché dans l'application
+const CARTE: Record<string, { g: string; f: boolean }> = {
+  Tavi: { g: "Sulafat", f: true },   Sola: { g: "Leda", f: true },     Nika: { g: "Achernar", f: true }, Kira: { g: "Kore", f: true },
+  Bodi: { g: "Algieba", f: false },  Brio: { g: "Enceladus", f: false }, Lumi: { g: "Achird", f: false }, Jori: { g: "Umbriel", f: false },
+  Rami: { g: "Charon", f: false },   Koda: { g: "Iapetus", f: false },  Ludo: { g: "Schedar", f: false }, Mako: { g: "Fenrir", f: false },
+  femme: { g: "Kore", f: true },     homme: { g: "Charon", f: false },
+};
+
+// Langue du texte (les voix Google dépendent de la langue ; les voix Azure « multilingues » la reconnaissent seules)
+function langue(t: string): string {
+  if (/[\u0600-\u06FF]/.test(t)) return "ar-XA";
+  if (/[\u4e00-\u9fff]/.test(t)) return "cmn-CN";
+  const w = " " + t.toLowerCase().replace(/[^a-zà-ÿ' ]+/g, " ") + " ";
+  const M: Record<string, string[]> = {
+    "fr-FR": ["le", "la", "les", "et", "avec", "pour", "nous", "vous", "des", "est", "chez", "votre"],
+    "en-US": ["the", "and", "you", "your", "with", "for", "our", "is", "now", "get"],
+    "es-ES": ["el", "los", "las", "con", "para", "nuestro", "usted", "y", "tu", "ahora"],
+    "pt-BR": ["você", "com", "para", "nosso", "não", "os", "e", "sua", "agora", "seu"],
+    "de-DE": ["der", "die", "das", "und", "mit", "für", "ihr", "wir", "ist", "jetzt"],
+  };
+  let best = "fr-FR", bs = 0;
+  for (const [l, mots] of Object.entries(M)) { const s = mots.reduce((a, m) => a + (w.split(" " + m + " ").length - 1), 0); if (s > bs) { bs = s; best = l; } }
+  return best;
+}
+
+async function reserver(cle: string, n: number, defaut: number): Promise<boolean> {
+  const max = Math.max(0, Number(Deno.env.get(cle === "tts_google" ? "GOOGLE_TTS_PLAFOND_MOIS" : "AZURE_TTS_PLAFOND_MOIS") || defaut));
+  try { const r = await rpc("ia_compteur_mois", { p_cle: cle, p_ajout: n, p_max: max }); return r?.ok === true; }
+  catch (e) { console.log("compteur voix indisponible : " + String((e as Error).message).slice(0, 80)); return false; }  // sans compteur : on ne prend aucun risque
+}
+
+async function google(texte: string, nomApp: string): Promise<string> {
+  const key = Deno.env.get("GOOGLE_TTS_KEY")!;
+  const lc = langue(texte), v = (CARTE[nomApp] || CARTE.Koda).g;
+  const r = await fetch("https://texttospeech.googleapis.com/v1/text:synthesize", {
+    method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({ input: { text: texte }, voice: { languageCode: lc, name: `${lc}-Chirp3-HD-${v}` }, audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: 24000 } }),
+    signal: AbortSignal.timeout(45_000),
+  });
+  if (!r.ok) throw new Error("google_tts_" + r.status);
+  const j = await r.json();
+  if (!j?.audioContent) throw new Error("google_tts_vide");
+  return j.audioContent;   // WAV (LINEAR16 avec en-tête) en base64
+}
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+async function azure(texte: string, nomApp: string, ton: string): Promise<string> {
+  const key = Deno.env.get("AZURE_SPEECH_KEY")!, reg = Deno.env.get("AZURE_SPEECH_REGION")!;
+  const f = (CARTE[nomApp] || CARTE.Koda).f;
+  const voix = f ? (Deno.env.get("AZURE_VOIX_FEMME") || "fr-FR-VivienneMultilingualNeural") : (Deno.env.get("AZURE_VOIX_HOMME") || "fr-FR-RemyMultilingualNeural");
+  const vitesse = ["luxe", "elegant", "emouvant", "doux"].includes(ton) ? "-8%" : (["dynamique", "vente", "fete"].includes(ton) ? "+6%" : "0%");
+  const ssml = `<speak version="1.0" xml:lang="fr-FR" xmlns="http://www.w3.org/2001/10/synthesis"><voice name="${voix}"><prosody rate="${vitesse}">${esc(texte)}</prosody></voice></speak>`;
+  const r = await fetch(`https://${reg}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+    method: "POST",
+    headers: { "Ocp-Apim-Subscription-Key": key, "Content-Type": "application/ssml+xml", "X-Microsoft-OutputFormat": "riff-24khz-16bit-mono-pcm", "User-Agent": "yiridesign" },
+    body: ssml, signal: AbortSignal.timeout(45_000),
+  });
+  if (!r.ok) throw new Error("azure_tts_" + r.status);
+  const b = new Uint8Array(await r.arrayBuffer());
+  if (b.length < 2000) throw new Error("azure_tts_vide");
+  let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+// Renvoie { audio, mime, fournisseur } ou null si aucune voix gratuite n'est disponible (pas de clé, plafond atteint, panne).
+export async function voixGratuite(texte: string, nomApp: string, ton: string): Promise<{ audio: string; mime: string; fournisseur: string } | null> {
+  const t = texte.replace(/<short pause>/g, " ").replace(/\s+/g, " ").trim();
+  if (Deno.env.get("GOOGLE_TTS_KEY") && await reserver("tts_google", t.length, 900_000)) {
+    try { return { audio: await google(t, nomApp), mime: "audio/wav", fournisseur: "google_tts" }; }
+    catch (e) { console.log("voix Google : " + String((e as Error).message).slice(0, 60)); }
+  }
+  if (Deno.env.get("AZURE_SPEECH_KEY") && Deno.env.get("AZURE_SPEECH_REGION") && await reserver("tts_azure", t.length, 480_000)) {
+    try { return { audio: await azure(t, nomApp, ton), mime: "audio/wav", fournisseur: "azure_tts" }; }
+    catch (e) { console.log("voix Azure : " + String((e as Error).message).slice(0, 60)); }
+  }
+  return null;
+}
