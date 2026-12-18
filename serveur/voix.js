@@ -1,15 +1,21 @@
 // YiriDesign — voix off française GRATUITE sur ton propre serveur : Kokoro-82M (licence Apache 2.0, usage commercial permis).
 // Chargé par detourage.js (route POST /detourage/voix). Fichiers installés par « bash modele.sh voix » dans /opt/yiri-detourage/kokoro/ :
 //   model.onnx (modèle 8 bits, ≈ 90 Mo), tokenizer.json (alphabet des sons), ff_siwis.bin (voix française féminine).
-// Lecture : texte → sons (eSpeak NG, module « phonemizer ») → modèle → audio 24 kHz → WAV.
+// Lecture : texte → sons (programme eSpeak NG installé sur le serveur) → modèle → audio 24 kHz → WAV.
 "use strict";
 const fs = require("fs");
 const path = require("path");
+const { execFile } = require("child_process");
 const ort = require(process.env.ORT_MODULE || "onnxruntime-node");
 
 const DIR = process.env.KOKORO_DIR || path.join(__dirname, "kokoro");
 const SR = 24000, STYLE = 256;
-let SESS = null, VOCAB = null, VOIX = {}, PHON = null;
+let SESS = null, VOCAB = null, VOIX = {};
+// eSpeak NG (programme du serveur) : texte français → alphabet des sons (IPA)
+function PHON(texte, langue) {
+  const v = String(langue || "fr-fr").toLowerCase().startsWith("fr") ? "fr" : "en-us";
+  return new Promise((ok, ko) => execFile("espeak-ng", ["-v", v, "-q", "--ipa", "--", texte], { timeout: 15000 }, (e, out) => e ? ko(e) : ok(String(out).replace(/[\r\n_]+/g, " ").replace(/\s+/g, " ").trim())));
+}
 
 function pret() { return fs.existsSync(path.join(DIR, "model.onnx")) && fs.existsSync(path.join(DIR, "tokenizer.json")) && fs.existsSync(path.join(DIR, "ff_siwis.bin")); }
 
@@ -18,7 +24,6 @@ async function charger() {
   const tk = JSON.parse(fs.readFileSync(path.join(DIR, "tokenizer.json"), "utf8"));
   VOCAB = (tk && tk.model && tk.model.vocab) || tk.vocab;
   if (!VOCAB || typeof VOCAB !== "object") throw new Error("alphabet_absent");
-  PHON = (await import("phonemizer")).phonemize;
   SESS = await ort.InferenceSession.create(path.join(DIR, "model.onnx"), { intraOpNumThreads: +(process.env.VOIX_THREADS || 1), graphOptimizationLevel: "all" });
 }
 function voix(nom) {
