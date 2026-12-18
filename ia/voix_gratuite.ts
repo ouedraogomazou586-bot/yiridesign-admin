@@ -101,7 +101,7 @@ export async function voixGratuite(texte: string, nomApp: string, ton: string): 
     try { return { audio: await deepgram(lc === "fr-FR" ? prononcerFr(t) : t, nomApp), mime: "audio/wav", fournisseur: "deepgram_tts" }; }
     catch (e) { console.log("voix Deepgram : " + String((e as Error).message).slice(0, 60)); }
   }
-  if (lc === "fr-FR" && Deno.env.get("KOKORO") !== "non" && Deno.env.get("DETOURAGE_URL")) {
+  if (lc === "fr-FR" && (CARTE[nomApp] || CARTE.Koda).f && Deno.env.get("KOKORO") !== "non" && Deno.env.get("DETOURAGE_URL")) {
     try { return { audio: await voixKokoro(prononcerFr(t, "séfa")), mime: "audio/wav", fournisseur: "kokoro" }; }
     catch (e) { console.log("voix Kokoro : " + String((e as Error).message).slice(0, 60)); }
   }

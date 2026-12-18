@@ -141,6 +141,8 @@ export const handler = async (req: Request): Promise<Response> => {
   const svc = trouver(kind);
   if (!svc) return J({ ok: false, error: "service_inconnu" }, 400);
   const msg = (e: unknown) => String((e as Error).message || e).slice(0, 60);
+  // Message renvoyé à l'application : jamais le nom d'un fournisseur ni un code technique (les détails restent dans les journaux du serveur)
+  const pub = (e: unknown) => { const m = msg(e); return /gemini|google|deepgram|kokoro|cloudflare|azure|whisper|llama|flux|photoroom|supabase|openai|anthropic|turnstile|\bcf_|https?:|\d{3}|fournisseur_(?!non_configure)/i.test(m) ? "service_indisponible" : m; };
   const t0 = Date.now();
   // Journal des fournisseurs (n'empêche jamais le service de répondre)
   const noter = async (prov: string, ok: boolean, secours: boolean) => {
@@ -180,7 +182,7 @@ export const handler = async (req: Request): Promise<Response> => {
       await noter("?", false, false);
       // l'essai n'est pas perdu si le service a échoué (fonction facultative côté base ; sans elle, l'essai reste compté)
       try { await rpc("ia_gratuit_rendre", { p_device: device, p_kind: kg }); } catch (_e) { /* fonction absente */ }
-      return J({ ok: false, error: msg(e), debite: false }, 502);
+      return J({ ok: false, error: pub(e), debite: false }, 502);
     }
     const prov = String(out?.fournisseur || "serveur"), secours = out?.secours === true;
     delete out?.fournisseur; delete out?.secours;
@@ -189,13 +191,13 @@ export const handler = async (req: Request): Promise<Response> => {
   }
   if (APRES.has(kind)) {
     // 1) vérifier le solde SANS rien retirer  2) faire le travail  3) retirer les crédits seulement si le résultat est prêt
-    try { await verifier(kind, device); } catch (e) { return J({ ok: false, error: msg(e), debite: false }, 402); }
+    try { await verifier(kind, device); } catch (e) { return J({ ok: false, error: pub(e), debite: false }, 402); }
     let out: Record<string, unknown>;
     try { out = await svc(b.payload || {}) as Record<string, unknown>; }
-    catch (e) { await noter(/fournisseur_(429|402|403)$/.test(msg(e)) ? "gemini_quota" : "?", false, false); return J({ ok: false, error: msg(e), debite: false }, 502); }
+    catch (e) { await noter(/fournisseur_(429|402|403)$/.test(msg(e)) ? "gemini_quota" : "?", false, false); return J({ ok: false, error: pub(e), debite: false }, 502); }
     let sp2: any;
     try { sp2 = await rpc("ia_spend", { p_device: device, p_kind: kind }); }
-    catch (e) { return J({ ok: false, error: msg(e), debite: false }, 402); }   // pas de crédit retiré = pas de résultat livré
+    catch (e) { return J({ ok: false, error: pub(e), debite: false }, 402); }   // pas de crédit retiré = pas de résultat livré
     const prov2 = String(out?.fournisseur || "interne"), secours2 = out?.secours === true;
     delete out?.fournisseur; delete out?.secours;
     await noter(prov2, true, secours2);
@@ -204,7 +206,7 @@ export const handler = async (req: Request): Promise<Response> => {
   }
   let sp: any;
   try { sp = await rpc("ia_spend", { p_device: device, p_kind: kind }); }
-  catch (e) { return J({ ok: false, error: msg(e) }, 402); }
+  catch (e) { return J({ ok: false, error: pub(e) }, 402); }
   try {
     const out = await svc(b.payload || {}) as Record<string, unknown>;
     const prov = String(out?.fournisseur || (kind.startsWith("app_") ? "interne" : "gemini"));
@@ -216,7 +218,7 @@ export const handler = async (req: Request): Promise<Response> => {
   } catch (e) {
     await noter(/fournisseur_(429|402|403)$/.test(String((e as Error).message || e)) ? "gemini_quota" : "?", false, false);
     try { await rpc("ia_refund", { p_log: sp.log }); } catch (_) {}
-    return J({ ok: false, error: String((e as Error).message || e).slice(0, 60), rembourse: true }, 502);
+    return J({ ok: false, error: pub(e), rembourse: true }, 502);
   }
 };
 
