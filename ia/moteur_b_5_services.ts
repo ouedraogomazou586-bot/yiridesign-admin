@@ -4,7 +4,7 @@
 
 import { avecSecours, CHAINE_TEXTE, CHAINE_IMAGE } from "./modeles.ts";
 import { viaPasserelle } from "./commun.ts";
-import { cfActif, cfSecours, imageLibre } from "./moteur_a.ts";
+import { cfActif, cfSecours, imageLibre, texteVision } from "./moteur_a.ts";
 const API = "https://generativelanguage.googleapis.com/v1beta/models/";
 const net = (s: unknown, n: number) => String(s ?? "").replace(/[\u0000-\u001f<>{}`]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const hex = (c: unknown) => (/^#[0-9a-f]{6}$/i.test(String(c)) ? String(c) : "");
@@ -23,6 +23,18 @@ async function appeler(chaine: string[], body: unknown): Promise<any> {
 const modeleTexte = () => CHAINE_TEXTE();
 const modeleImage = () => CHAINE_IMAGE();
 
+// Cloudflare d'abord (gratuit), Gemini en secours. « lire » transforme la réponse ; si la réponse de Cloudflare est inutilisable, Gemini prend le relais.
+async function cfPuisGemini<T>(system: string, parts: any[], maxTokens: number, lire: (t: string) => T): Promise<T & { fournisseur?: string }> {
+  if (cfActif()) {
+    try {
+      const user = parts.filter((x) => typeof x?.text === "string").map((x) => x.text).join("\n");
+      const img = parts.find((x) => x?.inlineData?.data)?.inlineData?.data;
+      const v: any = lire(await texteVision(system, user, img, maxTokens));
+      return { ...v, fournisseur: "cloudflare" };
+    } catch (e) { console.log("moteur A : " + String((e as Error).message || e).slice(0, 60)); if (!cfSecours()) throw e; }
+  }
+  return { ...(lire(await texteDepuis(system, parts, maxTokens)) as any), fournisseur: "gemini" };
+}
 async function texteDepuis(system: string, parts: unknown[], maxTokens: number): Promise<string> {
   const j = await appeler(modeleTexte(), {
     systemInstruction: { parts: [{ text: system }] },
@@ -78,6 +90,10 @@ export async function logo(p: any) {
     `Idea: ${net(p.idee, 60) || "a clean memorable mark"}. ${c ? "Colors: " + c + ". " : ""}Style: ${net(p.style, 40) || "modern"}. ` +
     `Centered, bold clean shapes, no gradients, no shadows, on a plain pure white background. ` +
     `ABSOLUTELY NO text, NO letters, NO numbers, NO watermark, NO mockup.`;
+  if (cfActif()) {   // Cloudflare d'abord (gratuit), Gemini en secours
+    try { return { ...(await imageLibre(prompt)), fournisseur: "cloudflare" }; }
+    catch (e) { console.log("moteur A logo : " + String((e as Error).message || e).slice(0, 60)); if (!cfSecours()) throw e; }
+  }
   return await imageDepuis(prompt);
 }
 
@@ -223,12 +239,11 @@ export async function studioIA(p: any) {
 // ---------- Lecture améliorée du texte d'une image ----------
 export async function ocr(p: any) {
   const img = nettoyerImage(p.image);
-  const t = await texteDepuis(
+  return await cfPuisGemini(
     "Tu es un outil de transcription. Recopie fidèlement TOUT le texte visible dans l'image, dans l'ordre de lecture, en gardant les retours à la ligne. " +
     "N'ajoute aucun commentaire, ne traduis pas, n'invente rien. Si rien n'est lisible, réponds par un texte vide.",
-    [{ inlineData: { mimeType: "image/jpeg", data: img } }, { text: "Transcris le texte de cette image." }], 4000);
-  if (t.replace(/\s+/g, "").length < 2) throw new Error("aucun_texte");
-  return { texte: t.slice(0, 20000) };
+    [{ inlineData: { mimeType: "image/jpeg", data: img } }, { text: "Transcris le texte de cette image." }], 4000,
+    (t) => { t = t.replace(/^```[a-z]*\s*|```\s*$/gi, "").trim(); if (t.replace(/\s+/g, "").length < 2) throw new Error("aucun_texte"); return { texte: t.slice(0, 20000) }; });
 }
 
 // ---------- Remplir une liste depuis une photo (menu, facture, liste de prix) ----------
@@ -240,17 +255,19 @@ export async function doc(p: any) {
     : type === "facture"
       ? 'Réponds par {"items":[{"n":"désignation","q":"quantité","p":"prix unitaire"}]}'
       : 'Réponds par {"items":[{"n":"nom de l\'article","p":"prix"}]}';
-  const t = await texteDepuis(
+  return await cfPuisGemini(
     "Tu lis une photo de " + (type === "menu" ? "menu de restaurant" : type === "facture" ? "facture" : "liste de prix") + ". " +
     "Recopie seulement ce qui est écrit. N'invente aucun nom ni aucun prix. Si un prix n'est pas lisible, laisse-le vide. " +
     "Les prix s'écrivent en chiffres sans devise ni espace (ex. 2500). " + forme + ". Uniquement du JSON valide, sans texte autour.",
-    [{ inlineData: { mimeType: "image/jpeg", data: img } }, { text: "Lis cette photo." }], 3000);
-  const o = jsonLibre(t);
-  const L = Array.isArray(o?.items) ? o.items : [];
-  const items = L.slice(0, 120).map((i: any) => ({
-    sec: net(i?.sec, 60), n: net(i?.n, 80), p: net(i?.p, 20).replace(/[^0-9.,]/g, ""), q: net(i?.q, 10).replace(/[^0-9.,]/g, ""),
-  })).filter((i: any) => i.n);
-  return { items };
+    [{ inlineData: { mimeType: "image/jpeg", data: img } }, { text: "Lis cette photo." }], 3000, (t) => {
+      const o = jsonLibre(t);
+      const L = Array.isArray(o?.items) ? o.items : [];
+      const items = L.slice(0, 120).map((i: any) => ({
+        sec: net(i?.sec, 60), n: net(i?.n, 80), p: net(i?.p, 20).replace(/[^0-9.,]/g, ""), q: net(i?.q, 10).replace(/[^0-9.,]/g, ""),
+      })).filter((i: any) => i.n);
+      if (!items.length) throw new Error("aucun_texte");
+      return { items };
+    });
 }
 
 // ---------- Correction de grammaire et de style (corr1..4, style1..4, corr_essai) ----------
@@ -259,7 +276,7 @@ export async function corriger(p: any, kind = "corr") {
   if (texte.trim().length < 5) throw new Error("texte_vide");
   const style = /^style/.test(kind);
   const lang = net(p.lang || "fr", 5);
-  const t = await texteDepuis(
+  return await cfPuisGemini(
     "Tu es correcteur professionnel. Langue du texte : " + lang + ". " +
     (style
       ? "Propose seulement des améliorations de style (formulation plus claire, élégante, naturelle), sans changer le sens ni les faits. "
@@ -267,12 +284,13 @@ export async function corriger(p: any, kind = "corr") {
     "Pour chaque correction, « de » doit être le passage EXACT recopié du texte (quelques mots), « a » le passage corrigé. " +
     "Garde tels quels les marqueurs comme [P1], [P2]. N'invente ni fait, ni nom, ni chiffre. Si tout est correct, renvoie une liste vide. " +
     'Réponds uniquement en JSON : {"c":[{"de":"...","a":"...","t":"' + (style ? "style" : "gram") + '","why":"explication courte"}]}',
-    [{ text: texte }], 2500);
-  const o = jsonLibre(t);
-  const L = Array.isArray(o?.c) ? o.c : [];
-  const c = L.slice(0, 80).map((x: any) => ({
-    de: String(x?.de ?? "").slice(0, 300), a: String(x?.a ?? "").slice(0, 300),
-    t: style ? "style" : "gram", why: net(x?.why, 160),
-  })).filter((x: any) => x.de && x.de !== x.a && texte.includes(x.de));
-  return { c };
+    [{ text: texte }], 2500, (t) => {
+      const o = jsonLibre(t);
+      if (!Array.isArray(o?.c)) throw new Error("reponse_illisible");
+      const c = o.c.slice(0, 80).map((x: any) => ({
+        de: String(x?.de ?? "").slice(0, 300), a: String(x?.a ?? "").slice(0, 300),
+        t: style ? "style" : "gram", why: net(x?.why, 160),
+      })).filter((x: any) => x.de && x.de !== x.a && texte.includes(x.de));
+      return { c };
+    });
 }
