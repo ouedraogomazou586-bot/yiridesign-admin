@@ -166,7 +166,8 @@ EOF
     echo "1/3 Programmes de la voix off…"
     for f in detourage.js voix.js; do curl -fsSL "$RAW/$f" -o "$D/$f.new" && mv "$D/$f.new" "$D/$f" || { echo "ERREUR : $f non téléchargé."; exit 1; }; done
     echo "2/3 Lecteur de sons (eSpeak NG)…"
-    cd "$D" && npm install --omit=dev --no-audit --no-fund --onnxruntime-node-install-cuda=skip phonemizer@^1.2.1 || { echo "ERREUR : phonemizer non installé."; exit 1; }; cd - >/dev/null
+    command -v espeak-ng >/dev/null || { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq espeak-ng >/dev/null 2>&1 || { apt-get update -qq >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq espeak-ng >/dev/null; }; }
+    command -v espeak-ng >/dev/null || { echo "ERREUR : espeak-ng non installé."; exit 1; }
     echo "3/3 Modèle Kokoro et voix française (≈ 95 Mo)…"
     KH=https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main
     mkdir -p "$D/kokoro"
