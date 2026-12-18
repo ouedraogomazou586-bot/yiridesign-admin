@@ -36,10 +36,10 @@ export function nombreEnLettres(n: number): string {
   return parts.join(" ");
 }
 
-export function prononcerFr(texte: string): string {
+export function prononcerFr(texte: string, cfa = "C F A"): string {
   let t = texte;
   // Monnaie et unités
-  t = t.replace(/\b(?:F\s?CFA|FCFA|XOF|F\.?\s?CFA)\b/gi, "francs C F A");
+  t = t.replace(/\b(?:F\s?CFA|FCFA|XOF|F\.?\s?CFA)\b/gi, "francs " + cfa);
   t = t.replace(/(\d)\s?%/g, "$1 pour cent");
   t = t.replace(/\bkm\b/gi, "kilomètres").replace(/\bkg\b/gi, "kilos");
   t = t.replace(/\bm²/g, "mètres carrés");

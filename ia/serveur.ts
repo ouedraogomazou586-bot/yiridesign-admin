@@ -233,7 +233,7 @@ export async function voixKokoro(texte: string): Promise<string> {
   if (!url || !rk) throw new Error("fournisseur_non_configure");
   const r = await fetch(url.replace(/\/+$/, "") + "/voix", {
     method: "POST", headers: { "x-relay-key": rk, "Content-Type": "application/json" },
-    body: JSON.stringify({ texte: String(texte).slice(0, 900) }),
+    body: JSON.stringify({ texte: String(texte).slice(0, 900), vitesse: Number(Deno.env.get("KOKORO_VITESSE") || 0.85) }),
     signal: AbortSignal.timeout(110_000),
   });
   if (!r.ok) throw new Error("kokoro_" + r.status);
