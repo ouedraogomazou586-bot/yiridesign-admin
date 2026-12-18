@@ -31,19 +31,30 @@ reduire(f,2000,function(b){envoyer("/detourer",b,{"Content-Type":"image/jpeg"},f
 </script></body></html>`;
 
 const PAGE_COSTUME = `<!doctype html><html lang="fr"><head><title>Test costume YiriDesign</title>${STYLE}</head><body>
-<h1>Test du changement de costume</h1><input id="k" type="password" placeholder="Mot de passe (CLE)"><input id="f" type="file" accept="image/*">
+<h1>Test du changement de costume</h1>
+<p>Utilise une photo cadrée comme une photo d'identité (tête et épaules). L'application remet ensuite le visage d'origine.</p>
+<input id="k" type="password" placeholder="Mot de passe (CLE)"><input id="f" type="file" accept="image/*">
 <select id="c"><option value="marine">Bleu marine</option><option value="noir">Noir</option><option value="gris">Gris anthracite</option><option value="bleu">Bleu</option><option value="beige">Beige</option></select>
 <select id="t"><option value="cravate">Avec cravate</option><option value="sans">Sans cravate (col ouvert)</option></select>
 <select id="mo"><option value="4b">Modèle rapide (klein 4B)</option><option value="9b">Modèle qualité (klein 9B)</option></select>
 <button id="b">Changer le costume</button><div id="m"></div>
-<div class="g"><div><p>Avant</p><img id="o" alt=""></div><div><p>Après</p><img id="r" alt=""></div></div>
-<p>Regarde surtout si le VISAGE est exactement le même.</p><p><a href="/">← Test du détourage</a></p>
+<div class="g"><div><p>Avant</p><img id="o" alt=""></div><div><p>IA brute</p><img id="r" alt=""></div></div>
+<p><b>Résultat final (visage d'origine remis)</b></p><canvas id="fin" style="width:100%;border-radius:12px"></canvas>
+<label>Ligne du menton : place-la juste sous le menton</label><input id="ch" type="range" min="20" max="95" value="62">
+<p><a href="/">← Test du détourage</a></p>
 <script>${COMMUN}
+var ORI=null,RES=null;
+function compo(){if(!ORI||!RES)return;var W=ORI.width,H=ORI.height,cv=document.getElementById("fin");cv.width=W;cv.height=H;var x=cv.getContext("2d");
+x.drawImage(RES,0,0,W,H);var a=x.getImageData(0,0,W,H),d=a.data,t0=document.createElement("canvas");t0.width=W;t0.height=H;var o0=t0.getContext("2d");o0.drawImage(ORI,0,0);var o=o0.getImageData(0,0,W,H).data;
+var chin=H*document.getElementById("ch").value/100,c1=chin+0.02*H,c2=chin+0.08*H;
+for(var y=0;y<H;y++){var t=y<=c1?1:(y>=c2?0:1-(y-c1)/(c2-c1));if(t<=0)continue;for(var X=0;X<W;X++){var i=(y*W+X)*4;d[i]=o[i]*t+d[i]*(1-t);d[i+1]=o[i+1]*t+d[i+1]*(1-t);d[i+2]=o[i+2]*t+d[i+2]*(1-t);}}
+x.putImageData(a,0,0);x.strokeStyle="rgba(255,0,0,.6)";x.setLineDash([6,6]);x.beginPath();x.moveTo(0,chin);x.lineTo(W,chin);x.stroke();}
+document.getElementById("ch").oninput=compo;
 document.getElementById("b").onclick=function(){var f=document.getElementById("f").files[0];if(!f){document.getElementById("m").textContent="Choisis d'abord une photo.";return;}
-document.getElementById("o").src=URL.createObjectURL(f);
-reduire(f,508,function(b){var fd=new FormData();fd.append("photo",b,"photo.jpg");fd.append("couleur",document.getElementById("c").value);
+reduire(f,508,function(b){var u0=URL.createObjectURL(b);document.getElementById("o").src=u0;var oi=new Image();oi.onload=function(){ORI=oi;};oi.src=u0;
+var fd=new FormData();fd.append("photo",b,"photo.jpg");fd.append("couleur",document.getElementById("c").value);
 fd.append("tenue",document.getElementById("t").value);fd.append("modele",document.getElementById("mo").value);
-envoyer("/costume",fd,{},function(u){document.getElementById("r").src=u;});});};
+envoyer("/costume",fd,{},function(u){document.getElementById("r").src=u;var ri=new Image();ri.onload=function(){RES=ri;compo();};ri.src=u;});});};
 </script></body></html>`;
 
 const COULEURS = { marine: "dark navy blue", noir: "black", gris: "charcoal grey", bleu: "medium blue", beige: "light beige" };
@@ -93,7 +104,7 @@ async function costume(req, env) {
   const prompt = "Edit this passport / ID photo. Change ONLY the clothes: dress the person in a well-fitted " + coul +
     " business suit jacket with a crisp white shirt" + (cravate ? " and a matching dark tie" : ", open collar, no tie") + ". " +
     "Keep EXACTLY unchanged: the face, facial features, identity, head, hair, ears, neck, skin tone, expression, head position and size, framing and the plain background. " +
-    "Do not retouch or beautify the face. Shoulders natural, level and facing the camera. Photorealistic, sharp, passport-style frontal portrait. No text, no logo, no accessories.";
+    "Do not retouch or beautify the face. Keep the SAME camera, framing and composition as the input: do not zoom, crop, move or resize the person; the head must stay at exactly the same place and size. Shoulders natural, level and facing the camera. Photorealistic, sharp, passport-style frontal portrait. No text, no logo, no accessories.";
   const [w, h] = dimensions(taille[0], taille[1]);
   const form = new FormData();
   form.append("prompt", prompt);
