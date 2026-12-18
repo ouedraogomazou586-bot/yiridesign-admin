@@ -1,7 +1,7 @@
 // ===== BLOC SERVEUR : tout ce qui tourne sur TON serveur (Clouvider / RackNerd) =====
 // Secrets utilisés : DETOURAGE_URL, RELAY_KEY  (+ PHOTOROOM_API_KEY, premier choix du Portrait studio, secours ailleurs)
 // Services : bg (détourage de photo) et scan (scanner HD : bords, page propre, lecture du texte). Aucun nom de fournisseur n'est visible pour l'utilisateur.
-import { b64ToBytes, bytesToB64, rpc } from "./commun.ts";
+import { b64ToBytes, bytesToB64, rpc, viaPasserelle } from "./commun.ts";
 
 // premier : "serveur" = ton serveur SEUL (0 F) ; "photoroom" = moteur C puis ton serveur ; "photoroom_seul" = moteur C seul.
 // Si le premier choix échoue ou n'a plus de crédit, l'autre prend le relais : le client est servi quand même.
@@ -119,7 +119,7 @@ async function relireCF(imageB64: string, mots: unknown, etat: unknown, lang: st
   const consigne = "Tu es un outil de transcription (OCR). Recopie EXACTEMENT le texte visible sur cette page scannée, langue principale : " + (LANGUE[lang] || "français") +
     ". Garde l'ordre de lecture et les retours à la ligne. N'invente rien, ne corrige rien, ne traduis rien, n'ajoute aucun commentaire. " +
     "Si un mot est illisible, écris [illisible]. S'il n'y a aucun texte, réponds seulement : [aucun texte].";
-  const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${id}/ai/run/${model}`, {
+  const r = await viaPasserelle(`https://api.cloudflare.com/client/v4/accounts/${id}/ai/run/${model}`, {
     method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       messages: [{ role: "user", content: [{ type: "text", text: consigne }, { type: "image_url", image_url: { url: "data:image/jpeg;base64," + imageB64 } }] }],

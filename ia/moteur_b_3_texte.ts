@@ -1,5 +1,6 @@
 // MOTEUR B 3/4 : appel à moteur B pour le texte (accroche, améliorer, texte de voix off)
 import { avecSecours, CHAINE_TEXTE } from "./modeles.ts";
+import { viaPasserelle } from "./commun.ts";
 import { cfActif, cfSecours, texteLibre, redacPrompt, cleanRedac } from "./moteur_a.ts";
 import { buildScriptPrompt, cleanScript, buildImprovePrompt, cleanImprove, buildTextPrompt } from "./moteur_b_2_prompts.ts";
 
@@ -13,7 +14,7 @@ async function texteIA(system: string, user: string, maxTokens: number, cf: bool
 }
 async function moteurBTexte(system: string, user: string, maxTokens: number): Promise<string> {
   const key = Deno.env.get("GEMINI_API_KEY"); if (!key) throw new Error("fournisseur_non_configure");
-  const j = await avecSecours(CHAINE_TEXTE(), (model) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+  const j = await avecSecours(CHAINE_TEXTE(), (model) => viaPasserelle(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
