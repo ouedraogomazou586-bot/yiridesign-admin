@@ -230,3 +230,17 @@ export async function calage(p: any) {
   if (!mots.length) throw new Error("reponse_vide");
   return { mots, fournisseur: "cloudflare" };
 }
+
+// ===== Texte et lecture d'image par Cloudflare (remplace Gemini quand c'est possible) =====
+// Texte seul : CF_SCRIPT_MODEL (Llama 3.3 70B par défaut). Avec une photo : CF_VISION_MODEL (Llama 4 Scout par défaut).
+export async function texteVision(system: string, user: string, imageB64: string | undefined, maxTokens: number): Promise<string> {
+  const corps = imageB64
+    ? { messages: [{ role: "user", content: [{ type: "text", text: system + "\n\n" + user }, { type: "image_url", image_url: { url: "data:image/jpeg;base64," + imageB64 } }] }], max_tokens: maxTokens, temperature: 0 }
+    : { messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: maxTokens, temperature: 0 };
+  const modele = imageB64 ? (Deno.env.get("CF_VISION_MODEL") || "@cf/meta/llama-4-scout-17b-16e-instruct") : (Deno.env.get("CF_SCRIPT_MODEL") || "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+  const res = await cf(modele, corps);
+  const r = res?.response ?? res?.choices?.[0]?.message?.content;
+  const t = (typeof r === "string" ? r : r ? JSON.stringify(r) : "").trim();
+  if (!t) throw new Error("reponse_vide");
+  return t;
+}
