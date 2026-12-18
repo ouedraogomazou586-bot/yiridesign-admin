@@ -25,7 +25,8 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   ocr: async (p) => { if (p?.play !== true) return await moteurB.ocr(p); try { return await serveur.ocr(p); } catch (_) { return await moteurB.ocr(p); } }, // ton serveur d'abord (0 F), moteur B si la lecture est trop incertaine
   doc: moteurB.doc,       // moteur B
   cf_texte: (p) => (p?.redac || p?.improve) ? moteurB.text(p) : cf.texte(p),   // CV et « Améliorer » : même rédaction que le service payant (moteur A d'abord)
-  cf_image: cf.image,    // moteur A (gratuit) : fond réaliste des affiches métier, version Play et APK seulement
+  cf_image: cf.image,
+  voix_cf: cf.voix,      // voix off Cloudflare gratuite : inactive tant que le secret CF_TTS_MODEL n'est pas réglé    // moteur A (gratuit) : fond réaliste des affiches métier, version Play et APK seulement
   clip: clipSvc,
 };
 
@@ -47,7 +48,7 @@ const APRES = new Set(["bg", "studio", "studio_ia", "affiche_ia", "costume", "sc
 
 // Services offerts dans la version Play (avec publicité), et leur limite par jour et par appareil (réglable par les secrets PLAY_GRATUIT_SCAN, _OCR, _BG, _CORR)
 function kindGratuit(kind: string): string {
-  if (kind === "scan" || kind === "ocr" || kind === "bg" || kind === "pdf" || kind === "studio" || kind === "detour") return kind;
+  if (kind === "scan" || kind === "ocr" || kind === "bg" || kind === "pdf" || kind === "studio" || kind === "detour" || kind === "voix_cf") return kind;
   if (kind === "cf_texte" || kind === "cf_image") return "cf";   // un seul compteur pour les créations IA gratuites (texte ou fond)
   if (/^corr[1-4]$/.test(kind) || kind === "corr_essai") return "corr";
   return "";
@@ -61,7 +62,7 @@ async function limitesAdmin(): Promise<Record<string, number>> {
   return limCache.v;
 }
 async function limiteJour(kg: string): Promise<number> {
-  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf: 4, studio: 5, detour: 10 };
+  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf: 4, studio: 5, detour: 10, voix_cf: 10 };
   const adm = Number((await limitesAdmin())[kg] || 0);
   if (adm > 0) return Math.max(1, Math.min(200, adm));
   const env = Number(Deno.env.get("PLAY_GRATUIT_" + kg.toUpperCase()) || (kg === "scan" ? Deno.env.get("SCAN_GRATUIT_JOUR") : "") || 0);

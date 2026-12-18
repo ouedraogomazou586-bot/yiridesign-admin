@@ -2,7 +2,7 @@
 // Secrets (à saisir toi-même dans Supabase > Edge Functions > Secrets, jamais ailleurs) : CF_ACCOUNT_ID, CF_AI_TOKEN
 // Réglages facultatifs : CF_TEXT_MODEL, CF_IMAGE_MODEL, CF_PLAFOND_IMAGE_JOUR (total par jour pour tous les clients, 30 par défaut)
 // Le client ne choisit QUE le métier dans une liste : aucun texte libre n'arrive jusqu'au modèle.
-import { rpc, viaPasserelle } from "./commun.ts";
+import { rpc, viaPasserelle, bytesToB64 } from "./commun.ts";
 
 const SCENES: Record<string, [string, string]> = {
   tel: ["Réparation de téléphones", "a clean phone repair workbench with smartphones, tiny screwdrivers and a magnifier"],
@@ -175,4 +175,34 @@ export async function imageLibre(prompt: string): Promise<{ image: string; mime:
   const img = String(res?.image || "");
   if (img.length < 2000) throw new Error("reponse_vide");
   return { image: img, mime: "image/jpeg" };
+}
+
+
+// ===== Voix off Cloudflare (gratuite) : PRÊTE MAIS INACTIVE =====
+// À activer quand Cloudflare proposera une voix française gratuite : secret CF_TTS_MODEL (identifiant du modèle, ex. « @cf/... »),
+// facultatifs CF_TTS_CHAMP (nom du champ texte du modèle, « text » par défaut) et CF_TTS_LANG (« fr » par défaut, « - » pour ne pas l'envoyer).
+// Côté application, l'option apparaît « bientôt disponible » tant que le drapeau public voix_cloudflare n'est pas activé.
+export async function voix(p: any) {
+  const model = Deno.env.get("CF_TTS_MODEL"), id = Deno.env.get("CF_ACCOUNT_ID"), tk = Deno.env.get("CF_AI_TOKEN");
+  if (!model || !id || !tk) throw new Error("service_non_disponible");
+  const texte = String(p?.texte || "").replace(/\[[^\]]*\]|<[^>]*>|\{[^}]*\}/g, " ").replace(/\s+/g, " ").trim().slice(0, 900);
+  if (texte.length < 3) throw new Error("texte_vide");
+  const body: Record<string, string> = { [Deno.env.get("CF_TTS_CHAMP") || "text"]: texte };
+  const lang = Deno.env.get("CF_TTS_LANG") || "fr";
+  if (lang !== "-") body.lang = lang;
+  const r = await viaPasserelle(`https://api.cloudflare.com/client/v4/accounts/${id}/ai/run/${model}`, {
+    method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(60_000),
+  });
+  if (!r.ok) throw new Error("voix_cf_" + r.status);
+  const ct = r.headers.get("content-type") || "";
+  if (ct.includes("application/json")) {
+    const j = await r.json();
+    const a = j?.result?.audio || j?.audio;
+    if (!a) throw new Error("voix_cf_vide");
+    return { audio: String(a).replace(/^data:[^,]+,/, ""), mime: "audio/mpeg", fournisseur: "cloudflare" };
+  }
+  const u = new Uint8Array(await r.arrayBuffer());
+  if (u.length < 500) throw new Error("voix_cf_vide");
+  return { audio: bytesToB64(u), mime: ct || "audio/mpeg", fournisseur: "cloudflare" };
 }
