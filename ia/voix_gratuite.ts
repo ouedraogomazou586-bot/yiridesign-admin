@@ -7,6 +7,7 @@
 // AZURE_TTS_PLAFOND_MOIS (480 000 par défaut, sous les 500 000 gratuits). Plafond atteint : la voix passe au fournisseur suivant.
 import { rpc } from "./commun.ts";
 import { voixKokoro } from "./serveur.ts";
+import { prononcerFr } from "./prononciation.ts";
 
 // Voix de l'application → voix Google (Chirp 3 HD) et sexe (pour Azure), d'après le timbre affiché dans l'application
 const CARTE: Record<string, { g: string; f: boolean }> = {
@@ -97,11 +98,11 @@ export async function voixGratuite(texte: string, nomApp: string, ton: string): 
   }
   const lc = langue(t);
   if (Deno.env.get("DEEPGRAM_API_KEY") && (lc === "fr-FR" || lc === "en-US") && await reserver("tts_deepgram", t.length, 400_000)) {
-    try { return { audio: await deepgram(t, nomApp), mime: "audio/wav", fournisseur: "deepgram_tts" }; }
+    try { return { audio: await deepgram(lc === "fr-FR" ? prononcerFr(t) : t, nomApp), mime: "audio/wav", fournisseur: "deepgram_tts" }; }
     catch (e) { console.log("voix Deepgram : " + String((e as Error).message).slice(0, 60)); }
   }
   if (lc === "fr-FR" && Deno.env.get("KOKORO") !== "non" && Deno.env.get("DETOURAGE_URL")) {
-    try { return { audio: await voixKokoro(t), mime: "audio/wav", fournisseur: "kokoro" }; }
+    try { return { audio: await voixKokoro(prononcerFr(t)), mime: "audio/wav", fournisseur: "kokoro" }; }
     catch (e) { console.log("voix Kokoro : " + String((e as Error).message).slice(0, 60)); }
   }
   if (Deno.env.get("AZURE_SPEECH_KEY") && Deno.env.get("AZURE_SPEECH_REGION") && await reserver("tts_azure", t.length, 480_000)) {
