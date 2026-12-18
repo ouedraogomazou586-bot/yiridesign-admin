@@ -39,15 +39,17 @@ export function nombreEnLettres(n: number): string {
 export function prononcerFr(texte: string): string {
   let t = texte;
   // Monnaie et unités
-  t = t.replace(/\b(?:F\s?CFA|FCFA|XOF|F\.?\s?CFA)\b/gi, "francs C F A");
+  t = t.replace(/\b(?:F\s?CFA|FCFA|XOF|F\.?\s?CFA)\b/gi, "francs séfa");
   t = t.replace(/(\d)\s?%/g, "$1 pour cent");
   t = t.replace(/\bkm\b/gi, "kilomètres").replace(/\bkg\b/gi, "kilos");
   t = t.replace(/\bm²/g, "mètres carrés");
   // Noms de lieux et marques mal lus par une voix de France
   t = t.replace(/\bOuaga(dougou)?\b/gi, (_m, s) => "Waga" + (s ? "dougou" : ""));
   t = t.replace(/\bOuahigouya\b/gi, "Wahigouya").replace(/\bOuidi\b/gi, "Widi").replace(/\bOuri\b/gi, "Ouri");
-  t = t.replace(/\bBobo[-\s]?Dioulasso\b/gi, "Bobo Dioulasso").replace(/\bKoudougou\b/gi, "Koudougou");
+  t = t.replace(/\bBobo[-\s]?Dioulasso\b/gi, "Bobo Djoulasso").replace(/\bKoudougou\b/gi, "Koudougou");
   t = t.replace(/\bWhats\s?App\b/gi, "Ouatsappe").replace(/\bFacebook\b/gi, "Faïssebouk").replace(/\bTikTok\b/gi, "Tik Tok");
+  // Numéros de téléphone : une pause entre les paires de chiffres
+  t = t.replace(/\b(\d{2}) (\d{2}) (\d{2}) (\d{2})\b/g, (_m, a, b, c, d) => [a, b, c, d].map((x) => nombreEnLettres(Number(x))).join(", "));
   // Nombres : 5 000, 5.000, 5000, 1 250 000 → en lettres (les décimales et numéros de téléphone sont laissés tels quels)
   t = t.replace(/(?<![\d,.])(\d{1,3}(?:[ .\u00a0\u202f]\d{3})+|\d+)(?![\d]|[.,]\d)/g, (m) => {
     const n = Number(m.replace(/[ .\u00a0\u202f]/g, ""));
