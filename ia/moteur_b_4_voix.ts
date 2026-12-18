@@ -3,6 +3,7 @@ import { b64ToBytes, bytesToB64, viaPasserelle } from "./commun.ts";
 import { wavFromPcm, resoudreTon } from "./moteur_b_1_reglages.ts";
 
 import { avecSecours, CHAINE_VOIX_SECOURS } from "./modeles.ts";
+import { voixGratuite } from "./voix_gratuite.ts";
 const MODELE_TTS = "gemini-3.8-flash-tts"; // nom de la doc ; vérifie-le dans AI Studio avant de déployer
 
 // Voix préenregistrées (noms de la documentation du fournisseur). Pour utiliser une voix créée dans AI Studio
@@ -110,7 +111,6 @@ async function voixSecours(texte: string, homme: boolean): Promise<string> {
   return bytesToB64(wavFromPcm(b64ToBytes(d), 24000));
 }
 export async function voix(p: any) {
-  if (!Deno.env.get("GEMINI_API_KEY")) throw new Error("fournisseur_non_configure");
   const ton = resoudreTon(p.ton, p.catCode);
   const consigne = (STYLES[ton] + " " + (NUANCE[p.catCode || ""] || "")).trim();
   const texte = preparerTexte(p.texte || "", ton);
@@ -118,6 +118,10 @@ export async function voix(p: any) {
   const choix = VOIX_OK.has(String(p.voix)) ? String(p.voix) : "";
   const homme = String(p.voix) === "homme";
   const nom = choix || ((p.voix === "femme" || homme) ? (homme ? "Charon" : "Kore") : (VOIX_PAR_SECTEUR[p.catCode || ""] || "Koda"));
+  // 1) voix gratuites (Google Chirp 3 HD, puis Azure F0), sous plafond mensuel ; 2) Gemini seulement en dernier recours
+  const g = await voixGratuite(texte, choix || (homme ? "homme" : p.voix === "femme" ? "femme" : nom), ton);
+  if (g) return g;
+  if (!Deno.env.get("GEMINI_API_KEY") || Deno.env.get("VOIX_GEMINI") === "non") throw new Error("fournisseur_non_configure");
   try {
     return { audio: await voixInteractions(texte, nom, consigne), mime: "audio/wav" };
   } catch (e) {
