@@ -376,5 +376,5 @@ export async function sondeAvecMemoire(nom: string, essai: () => Promise<unknown
   return ok;
 }
 export const sondeCF = () => cfActif()
-  ? sondeAvecMemoire("cf", () => texteLibre("Réponds ok.", "ok", 3).catch((e) => { if (/reponse_vide/.test(String((e as Error).message || e))) return "ok"; throw e; }))
+  ? sondeAvecMemoire("cf", () => texteVision("Réponds ok.", "ok", undefined, 3).catch((e) => { if (/reponse_vide/.test(String((e as Error).message || e))) return "ok"; throw e; }))
   : Promise.resolve(false);

@@ -19,37 +19,33 @@ async function sondeServeur(): Promise<Record<string, unknown> | null> {
 }
 let vpsEtat: Record<string, unknown> | null = null;
 
-// Voix payante : Deepgram répond-il ? (essai gratuit : lecture du compte)
-const sondeDeepgram = () => Deno.env.get("DEEPGRAM_API_KEY")
-  ? cf.sondeAvecMemoire("deepgram", async () => {
-    const r = await fetch("https://api.deepgram.com/v1/auth/token", { headers: { Authorization: "Token " + Deno.env.get("DEEPGRAM_API_KEY") }, signal: AbortSignal.timeout(6000) });
-    try { await r.body?.cancel(); } catch (_) {}
-    if (!r.ok) throw new Error("dg_" + r.status);
-  })
-  : Promise.resolve(false);
-
-const unDesDeux = async (a: () => Promise<boolean>, b: () => Promise<boolean>) => (await a()) || (await b());
-
+// Règles de prudence : on ne bloque un service que sur une preuve nette de panne. Pour tout le reste, l'essai réel décide :
+// comme les crédits ne sont retirés qu'une fois le résultat prêt, un échec réel ne coûte rien à l'utilisateur.
+// Secours : le secret DISPO_CONTROLE = « non » coupe toutes ces vérifications d'un seul coup.
 export async function disponible(kind: string): Promise<boolean> {
   try {
-    if (/^(corr[1-4]|style[1-4]|corr_essai|cf_|detour$|soustitres$)/.test(kind)) return await cf.sondeCF();   // Cloudflare seul
-    if (kind === "scan" || kind === "pdf" || kind === "bg") {                                              // ton serveur seul
+    if (String(Deno.env.get("DISPO_CONTROLE") || "").toLowerCase() === "non") return true;
+    // Correction et style : le même moteur de texte que celui qui fera le travail (Cloudflare seul)
+    if (/^(corr[1-4]|style[1-4]|corr_essai)$/.test(kind)) return await cf.sondeCF();
+    // Scanner, PDF, détourage rapide : ton serveur seul
+    if (kind === "scan" || kind === "pdf" || kind === "bg") {
       if (!Deno.env.get("DETOURAGE_URL")) return true;
       const e = await sondeServeur();
       if (!e) return false;
-      return kind === "scan" ? e.ocr !== false : kind === "pdf" ? e.pdf !== false : true;
+      return kind === "scan" ? e.scanner !== false : kind === "pdf" ? e.pdf !== false : true;
     }
+    // Voix off : Deepgram configuré, ou la voix de ton serveur en bonne santé (la limite mensuelle est jugée par l'essai réel)
     if (kind === "voix") {
-      const kokoro = async () => { if (!Deno.env.get("DETOURAGE_URL")) return false; const e = await sondeServeur(); return !!e && e.voix === true; };
-      return await unDesDeux(sondeDeepgram, kokoro);
-    }
-    if (kind === "ocr") {                                                                                    // ton serveur d'abord, moteur de texte en secours
+      if (Deno.env.get("DEEPGRAM_API_KEY")) return true;
       const e = Deno.env.get("DETOURAGE_URL") ? await sondeServeur() : null;
-      if (e && e.ocr !== false) return true;
+      return !!e && e.voix === true;
     }
-    if (kind === "studio" || kind === "voix_cf" || /^app_/.test(kind)) return true;                         // plusieurs secours ou rien d'externe : pas de sonde
-    const ordre = cf.cfDabord() ? [cf.sondeCF, moteurB.sondeGemini] : [moteurB.sondeGemini, cf.sondeCF];     // moteur de texte et d'images (Cloudflare ou Gemini)
-    for (const s of ordre) { if (await s()) return true; }
-    return false;
+    // Textes et documents : le moteur de texte (Cloudflare ou Gemini, l'un des deux suffit)
+    if (kind === "text" || kind === "doc") {
+      const ordre = cf.cfDabord() ? [cf.sondeCF, moteurB.sondeGemini] : [moteurB.sondeGemini, cf.sondeCF];
+      for (const s of ordre) { if (await s()) return true; }
+      return false;
+    }
+    return true;   // images, lecture de texte, portrait studio, services internes… : pas de sonde, l'essai réel décide
   } catch (_) { return true; }
 }
