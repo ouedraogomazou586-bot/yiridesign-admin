@@ -134,9 +134,33 @@ export function cleanRedac(t: string, cible: string): string {
   return o.slice(0, cible === "lettre" ? 1600 : 700);
 }
 
+// Phrases à choisir (3 propositions) : phrase avant le prénom (baptême, naissance, anniversaire) ou formule d'hommage (décès : jamais de fait inventé)
+async function phrasesType(p: any) {
+  const ty = String(p?.type || "");
+  const lang = LANGS[String(p?.lang || "fr")] || LANGS.fr;
+  let system = "", user = "";
+  if (ty === "bapteme") {
+    const occ = ({ ann: "un anniversaire", nai: "une naissance", bap: "un baptême" } as Record<string, string>)[String(p?.occ)] || "un baptême";
+    const age = /^\d{1,3}$/.test(String(p?.age || "")) ? ` L'enfant a ${p.age} ans.` : "";
+    system = `Tu écris de courtes phrases chaleureuses pour une affiche en Afrique de l'Ouest. Réponds UNIQUEMENT avec un objet JSON valide : {"p":["phrase 1","phrase 2","phrase 3"]}. Langue : ${lang}. Chaque phrase : 6 mots maximum, placée juste AVANT le prénom de l'enfant sur l'affiche, donc elle se termine de façon que le prénom suive naturellement. N'écris aucun prénom, aucun numéro, aucun prix, aucun fait inventé.`;
+    user = `Occasion : ${occ}.${age} Donne 3 phrases différentes.`;
+  } else if (ty === "deces") {
+    const ton = ({ chr: "chrétien", mus: "musulman", neu: "neutre et laïque" } as Record<string, string>)[String(p?.ton)] || "neutre et laïque";
+    system = `Tu écris de courtes formules d'hommage respectueuses pour un avis de décès en Afrique de l'Ouest. Réponds UNIQUEMENT avec un objet JSON valide : {"p":["formule 1","formule 2","formule 3"]}. Langue : ${lang}. Ton : ${ton}. Chaque formule : 9 mots maximum. N'écris aucun nom, aucune date, aucun âge, aucun lien de parenté, aucun fait sur la personne : seulement une formule de condoléances ou de prière.`;
+    user = "Donne 3 formules différentes.";
+  } else throw new Error("service_non_disponible");
+  const res = await cf(Deno.env.get("CF_TEXT_MODEL") || "@cf/meta/llama-3.1-8b-instruct", { messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: 160, temperature: 0.8 });
+  let o: any = res?.response;
+  if (typeof o === "string") { const m = o.match(/\{[\s\S]*\}/); if (!m) throw new Error("reponse_illisible"); try { o = JSON.parse(m[0]); } catch (_) { throw new Error("reponse_illisible"); } }
+  const L = (Array.isArray(o?.p) ? o.p : []).map((x: unknown) => net(x, 70)).filter((x: string) => x.length > 3).slice(0, 3);
+  if (!L.length) throw new Error("reponse_vide");
+  return { p: L, fournisseur: "cloudflare" };
+}
+
 // Textes courts pour les autres affiches : promo (titre), resto (titre + phrase), event (titre + thème), mariage (petit titre)
 async function texteType(p: any) {
   const ty = String(p?.type || "");
+  if (p?.phrases) return await phrasesType(p);
   const lang = LANGS[String(p?.lang || "fr")] || LANGS.fr;
   const champs: Record<string, string> = {
     promo: '{"t":"titre d\'offre percutant en majuscules, 4 mots maximum"}',
