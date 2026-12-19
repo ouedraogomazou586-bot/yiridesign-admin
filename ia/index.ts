@@ -84,10 +84,12 @@ async function estAdmin(req: Request): Promise<boolean> {
   const t = (req.headers.get("authorization") || "").replace(/^Bearer /i, "");
   if (!t) return false;
   try {
-    const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/auth/v1/user`, { headers: { apikey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, Authorization: `Bearer ${t}` } });
-    if (!r.ok) return false;
-    const u = await r.json();
-    return !!(u && u.id);
+    // vérifie le rôle d'administrateur dans la base (et pas seulement l'existence d'un compte connecté)
+    const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/rpc/admin_ia_get`, {
+      method: "POST", headers: { apikey: Deno.env.get("SUPABASE_ANON_KEY") || "sb_publishable_D7vXRASIe4twImyViuzW-A_d3JCvRl8", Authorization: `Bearer ${t}`, "Content-Type": "application/json" }, body: "{}",
+    });
+    try { await r.body?.cancel(); } catch (_) {}
+    return r.ok;
   } catch (_) { return false; }
 }
 
@@ -156,7 +158,9 @@ export const handler = async (req: Request): Promise<Response> => {
     // Portrait studio gratuit : plafond global propre (150 par jour par défaut, secret STUDIO_PLAFOND_JOUR), pour rester dans les 5 000 détourages gratuits par mois de Cloudflare et limiter le secours payant Photoroom
     // Portrait studio et détourage Cloudflare : un plafond global COMMUN (160 par jour par défaut, secret CF_IMAGES_PLAFOND_JOUR), pour rester sous les 5 000 détourages gratuits par mois de Cloudflare
     const cfImg = kg === "studio" || kg === "detour";
-    const gm = Math.max(0, Math.min(100000, Number((cfImg ? Deno.env.get("CF_IMAGES_PLAFOND_JOUR") || Deno.env.get("STUDIO_PLAFOND_JOUR") || 160 : 0) || Deno.env.get("FREE_PLAFOND_JOUR") || 3000)));
+    // Plafonds globaux par défaut pour les services qui consomment le quota gratuit Cloudflare (réglables : FREE_PLAFOND_<SERVICE>, ex. FREE_PLAFOND_SOUSTITRES)
+    const GM_DEFAUT: Record<string, number> = { soustitres: 200, cf: 500, voix_cf: 100 };
+    const gm = Math.max(0, Math.min(100000, Number((cfImg ? Deno.env.get("CF_IMAGES_PLAFOND_JOUR") || Deno.env.get("STUDIO_PLAFOND_JOUR") || 160 : 0) || Deno.env.get("FREE_PLAFOND_" + kg.toUpperCase()) || GM_DEFAUT[kg] || Deno.env.get("FREE_PLAFOND_JOUR") || 3000)));
     const gk = cfImg ? "g_cfimg" : "g_" + kg;
     if (!device) return J({ ok: false, error: "service_non_disponible", debite: false }, 400);
     const ts = await verifierTurnstile(b.payload?.ts, (req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "").split(",")[0].trim());
