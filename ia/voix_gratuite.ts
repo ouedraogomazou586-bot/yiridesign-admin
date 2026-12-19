@@ -101,6 +101,18 @@ async function azure(texte: string, nomApp: string, ton: string, rythme = ""): P
 }
 
 // Renvoie { audio, mime, fournisseur } ou null si aucune voix gratuite n'est disponible (pas de clé, plafond atteint, panne).
+// Voix off de la version Play (gratuite avec publicité) : Deepgram puis Kokoro, 30 s conseillées, 35 s au plus (≈ 420 caractères)
+export const VOIX_PLAY_MAX = 420;
+export async function voixPlay(p: any, resoudreTon: (t?: string, c?: string) => string) {
+  const texte = String(p?.texte || "").replace(/\[[^\]]*\]|<[^>]*>|\{[^}]*\}/g, " ").replace(/\s+/g, " ").trim();
+  if (texte.length < 3) throw new Error("texte_vide");
+  if (texte.length > VOIX_PLAY_MAX) throw new Error("texte_trop_long");
+  const nom = String(p?.voix) === "homme" ? "homme" : "femme";
+  const rythme = ["lent", "rapide"].includes(String(p?.rythme)) ? String(p.rythme) : "";
+  const g = await voixGratuite(texte, nom, resoudreTon(p?.ton, p?.catCode), rythme);
+  if (!g) throw new Error("fournisseur_non_configure");   // tout est épuisé ou en panne (pas de voix de femme à la place d'une voix d'homme)
+  return g;
+}
 export async function voixGratuite(texte: string, nomApp: string, ton: string, rythme = ""): Promise<{ audio: string; mime: string; fournisseur: string } | null> {
   const t = texte.replace(/<short pause>/g, " ").replace(/\s+/g, " ").trim();
   if (Deno.env.get("GOOGLE_TTS_KEY") && await reserver("tts_google", t.length, 900_000)) {
