@@ -41,4 +41,8 @@ await T("doc, Cloudflare ok", [cfOk,gKo], "doc", true); avance(70000);
 // 30 clients au même instant = un seul essai
 script=[cfOk]; calls.length=0; const rr=await Promise.all(Array.from({length:30},()=>disponible("corr1"))); console.log((rr.every(Boolean)&&calls.filter(u=>u.includes("cloudflare")).length===1?"OK  ":"ECHEC ")+"30 clients simultanés -> "+calls.filter(u=>u.includes("cloudflare")).length+" essai(s)");
 env.DISPO_CONTROLE="non"; await T("interrupteur DISPO_CONTROLE=non, panne totale", [{m:"api", r:{status:500,body:{}}}], "corr1", true);
+
+delete env.DISPO_CONTROLE; avance(31000);
+await T("interrupteur admin = non, panne totale", [{m:"ia_reglage_get", r:{body:"non"}},{m:"api.cloudflare.com", r:{status:500,body:{}}}], "corr1", true); avance(31000);
+await T("interrupteur admin = oui, panne totale", [{m:"ia_reglage_get", r:{body:"oui"}},{m:"api.cloudflare.com", r:{status:500,body:{}}}], "corr1", false);
 console.log(n?("\n"+n+" ÉCHEC(S)"):"\nTOUT EST OK");
