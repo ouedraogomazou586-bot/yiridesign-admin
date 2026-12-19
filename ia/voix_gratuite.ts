@@ -1,6 +1,6 @@
 // VOIX OFF GRATUITES, dans cet ordre : Google Cloud (Chirp 3 HD), Deepgram (Aura-2, crédit gratuit de 200 $), Kokoro sur ton serveur (gratuit, illimité),
 // puis Microsoft Azure (offre F0). Chaque fournisseur est ignoré tant que sa clé n'est pas réglée.
-// Deepgram : secret DEEPGRAM_API_KEY ; plafond DEEPGRAM_TTS_PLAFOND_MOIS (400 000 caractères par mois par défaut, pour faire durer le crédit).
+// Deepgram : secret DEEPGRAM_API_KEY ; plafond DEEPGRAM_TTS_PLAFOND_MOIS (1 500 000 caractères par mois par défaut, pour faire durer le crédit).
 // Kokoro : rien à régler côté Supabase (il utilise DETOURAGE_URL et RELAY_KEY) ; KOKORO=non pour le couper.
 // Secrets : GOOGLE_TTS_KEY ; AZURE_SPEECH_KEY + AZURE_SPEECH_REGION (ex. « westeurope »).
 // Plafonds mensuels (caractères) : GOOGLE_TTS_PLAFOND_MOIS (900 000 par défaut, sous le million gratuit),
@@ -120,7 +120,7 @@ export async function voixGratuite(texte: string, nomApp: string, ton: string, r
     catch (e) { console.log("voix Google : " + String((e as Error).message).slice(0, 60)); }
   }
   const lc = langue(t);
-  if (Deno.env.get("DEEPGRAM_API_KEY") && (lc === "fr-FR" || lc === "en-US") && await reserver("tts_deepgram", t.length, 400_000)) {
+  if (Deno.env.get("DEEPGRAM_API_KEY") && (lc === "fr-FR" || lc === "en-US") && await reserver("tts_deepgram", t.length, 1_500_000)) {
     try { return { audio: await deepgram(lc === "fr-FR" ? prononcerFr(t) : t, nomApp, Math.min(1.1, Math.max(0.9, facteurVitesse(ton, rythme)))), mime: "audio/wav", fournisseur: "deepgram_tts" }; }
     catch (e) { console.log("voix Deepgram : " + String((e as Error).message).slice(0, 60)); }
   }
