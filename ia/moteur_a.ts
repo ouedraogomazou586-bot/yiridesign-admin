@@ -29,6 +29,7 @@ const TYPES: Record<string, [string, string]> = {
   promo: ["Affiche publicitaire de promotion", "an abstract colorful promotional background with soft light rays, confetti and gentle gradients, lively and modern, empty center"],
   bapteme: ["Affiche de baptême, naissance ou anniversaire", "a soft pastel celebration scene with balloons, ribbons and fluffy clouds, joyful and gentle, empty center"],
   event: ["Affiche de soirée ou d'événement", "a stage with colorful spotlights, light beams and bokeh, festive evening atmosphere, empty center"],
+  fete: ["Affiche de fête", "a festive celebration background with warm lights, colorful ribbons and soft confetti, joyful, empty center"],
   resto: ["Affiche de restaurant", "a warm restaurant table setting with plates of grilled food, spices and fresh vegetables on rustic wood, appetizing, shallow depth of field"],
 };
 const LANGS: Record<string, string> = { fr: "français", en: "English", ar: "العربية", es: "español", pt: "português", de: "Deutsch", zh: "中文" };
@@ -102,7 +103,8 @@ export async function image(p: any) {
     bap: "a serene christening celebration with white flowers, soft candles, delicate lace and gentle golden light, pure and peaceful, empty center",
   };
   const occ = String(p?.type) === "bapteme" ? OCC[String(p?.occ || "")] : "";
-  const sc: [string, string] = occ && ty ? [ty[0], occ] : (ty || SCENES[String(p?.metier || "")] || SCENES.autre);
+  const fete = String(p?.type) === "fete" ? net(p?.fete, 50) : "";
+  const sc: [string, string] = fete && ty ? [ty[0], `a festive background for the celebration "${fete}", respectful decorations fitting this celebration in West Africa, warm lights, ribbons, soft confetti, joyful, empty center`] : occ && ty ? [ty[0], occ] : (ty || SCENES[String(p?.metier || "")] || SCENES.autre);
   await reserve(true);
   const prompt = `${ty ? "High quality realistic background image of" : "Photorealistic professional photograph of"} ${sc[1]}, soft natural light, shallow depth of field, wide composition with empty space, no text, no letters, no logos, no people, background image for an advertising poster`;
   const res = await cf(Deno.env.get("CF_IMAGE_MODEL") || "@cf/black-forest-labs/flux-1-schnell", { prompt, steps: 4 });
@@ -140,17 +142,18 @@ async function texteType(p: any) {
     promo: '{"t":"titre d\'offre percutant en majuscules, 4 mots maximum"}',
     resto: '{"t":"titre de menu appétissant, 4 mots maximum","s":"petite phrase gourmande, 6 mots maximum"}',
     event: '{"t":"titre d\'événement accrocheur, 5 mots maximum","s":"thème ou invitation, 7 mots maximum"}',
+    fete: '{"t":"message de voeux chaleureux et respectueux pour la fête, 6 mots maximum"}',
     mariage: '{"kicker":"petit titre romantique au-dessus des prénoms, 4 mots maximum"}',
   };
   if (!champs[ty]) throw new Error("service_non_disponible");
   const system = `Tu écris des textes courts et percutants pour une affiche en Afrique de l'Ouest. Réponds UNIQUEMENT avec un objet JSON valide, sans autre texte. Langue : ${lang}. Pas de numéro de téléphone, pas de prix, pas de nom de marque, pas de nom de personne.`;
-  const user = `Type d'affiche : ${TYPES[ty]?.[0] || ty}. Donne ce JSON : ${champs[ty]}`;
+  const user = `Type d'affiche : ${TYPES[ty]?.[0] || ty}${ty === "fete" ? " : " + net(p?.fete, 50) : ""}. Donne ce JSON : ${champs[ty]}`;
   const res = await cf(Deno.env.get("CF_TEXT_MODEL") || "@cf/meta/llama-3.1-8b-instruct", { messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: 120, temperature: 0.8 });
   let o: any = res?.response;
   if (typeof o === "string") { const m = o.match(/\{[\s\S]*\}/); if (!m) throw new Error("reponse_illisible"); try { o = JSON.parse(m[0]); } catch (_) { throw new Error("reponse_illisible"); } }
   if (!o || typeof o !== "object") throw new Error("reponse_illisible");
   const out: Record<string, string> = {};
-  const permis: Record<string, string[]> = { promo: ["t"], resto: ["t", "s"], event: ["t", "s"], mariage: ["kicker"] };
+  const permis: Record<string, string[]> = { promo: ["t"], resto: ["t", "s"], event: ["t", "s"], mariage: ["kicker"], fete: ["t"] };
   for (const k of permis[ty]) { const v = net(o[k], k === "t" ? 40 : 60); if (v) out[k] = (ty === "promo" || ty === "event") && k === "t" ? v.toUpperCase() : v; }
   if (!Object.keys(out).length) throw new Error("reponse_vide");
   return { ...out, fournisseur: "cloudflare" };
