@@ -365,9 +365,13 @@ export async function document(p: any) {
 const sondes: Record<string, { t: number; ok: boolean }> = {};
 export async function sondeAvecMemoire(nom: string, essai: () => Promise<unknown>): Promise<boolean> {
   const m = sondes[nom];
-  if (m && Date.now() - m.t < (m.ok ? 60_000 : 15_000)) return m.ok;
+  if (m && Date.now() - m.t < (m.ok ? 60_000 : 10_000)) return m.ok;
+  // Fiabilité : un échec n'est retenu qu'après DEUX essais à quelques instants d'écart (un raté isolé ne doit jamais bloquer un service)
   let ok = false;
-  try { await Promise.race([essai(), new Promise((_, rej) => setTimeout(() => rej(new Error("delai")), 7000))]); ok = true; } catch (_) { ok = false; }
+  for (let k = 0; k < 2 && !ok; k++) {
+    if (k > 0) await new Promise((r) => setTimeout(r, 800));
+    try { await Promise.race([essai(), new Promise((_, rej) => setTimeout(() => rej(new Error("delai")), 7000))]); ok = true; } catch (_) { ok = false; }
+  }
   sondes[nom] = { t: Date.now(), ok };
   return ok;
 }

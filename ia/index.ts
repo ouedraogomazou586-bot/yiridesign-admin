@@ -205,7 +205,9 @@ export const handler = async (req: Request): Promise<Response> => {
     await noter(prov, true, secours);
     return J({ ok: true, gratuit: true, reste: pr?.reste ?? null, ...(out as object) });
   }
-  if (APRES.has(kind)) {
+  // Tous les services qui font un vrai travail sont maintenant « payés une fois le résultat prêt » : si le moteur échoue, aucun crédit n'a été retiré, donc rien à rembourser.
+  // Seuls les services internes « app_… » (aucun travail côté serveur) retirent les crédits tout de suite.
+  if (APRES.has(kind) || !/^app_/.test(kind)) {
     // 1) vérifier le solde SANS rien retirer  2) faire le travail  3) retirer les crédits seulement si le résultat est prêt
     try { await verifier(kind, device); } catch (e) { return J({ ok: false, error: pub(e), debite: false }, 402); }
     if (!(await disponible(kind))) return J({ ok: false, error: "service_indisponible", debite: false }, 503);   // inutile de commencer un long travail si le moteur ne répond pas
