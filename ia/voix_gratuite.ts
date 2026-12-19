@@ -34,6 +34,15 @@ function langue(t: string): string {
   return best;
 }
 
+// Moteur de voix gratuite choisi dans l'application administrateur (table ia_reglages, clé voix_moteur) : « deepgram » (défaut) ou « kokoro » ; relu toutes les 30 s
+let vmMode = "deepgram", vmT = 0;
+async function voixMoteur(): Promise<string> {
+  if (Date.now() - vmT < 30000) return vmMode;
+  vmT = Date.now();
+  try { vmMode = String(await rpc("ia_reglage_get", { p_cle: "voix_moteur" }) || "deepgram") === "kokoro" ? "kokoro" : "deepgram"; } catch (_) { /* garde le dernier choix */ }
+  return vmMode;
+}
+
 async function reserver(cle: string, n: number, defaut: number): Promise<boolean> {
   const nom = cle === "tts_google" ? "GOOGLE_TTS_PLAFOND_MOIS" : cle === "tts_deepgram" ? "DEEPGRAM_TTS_PLAFOND_MOIS" : "AZURE_TTS_PLAFOND_MOIS";
   const max = Math.max(0, Number(Deno.env.get(nom) || defaut));
@@ -109,21 +118,27 @@ export async function voixPlay(p: any, resoudreTon: (t?: string, c?: string) => 
   if (texte.length > VOIX_PLAY_MAX) throw new Error("texte_trop_long");
   const nom = String(p?.voix) === "homme" ? "homme" : "femme";
   const rythme = ["lent", "rapide"].includes(String(p?.rythme)) ? String(p.rythme) : "";
-  const g = await voixGratuite(texte, nom, resoudreTon(p?.ton, p?.catCode), rythme);
-  if (!g) throw new Error("fournisseur_non_configure");   // tout est épuisé ou en panne (pas de voix de femme à la place d'une voix d'homme)
+  const etat: { plafond?: boolean } = {};
+  const g = await voixGratuite(texte, nom, resoudreTon(p?.ton, p?.catCode), rythme, etat);
+  if (!g) throw new Error(etat.plafond ? "service_indisponible" : "fournisseur_non_configure");   // tout est épuisé ou en panne (pas de voix de femme à la place d'une voix d'homme)
   return g;
 }
-export async function voixGratuite(texte: string, nomApp: string, ton: string, rythme = ""): Promise<{ audio: string; mime: string; fournisseur: string } | null> {
+// etat.plafond passe à true quand le plafond mensuel de Deepgram est atteint : on NE bascule PAS sur Kokoro (sauf secret KOKORO_APRES_PLAFOND = « oui »)
+export async function voixGratuite(texte: string, nomApp: string, ton: string, rythme = "", etat: { plafond?: boolean } = {}): Promise<{ audio: string; mime: string; fournisseur: string } | null> {
   const t = texte.replace(/<short pause>/g, " ").replace(/\s+/g, " ").trim();
   if (Deno.env.get("GOOGLE_TTS_KEY") && await reserver("tts_google", t.length, 900_000)) {
     try { return { audio: await google(t, nomApp), mime: "audio/wav", fournisseur: "google_tts" }; }
     catch (e) { console.log("voix Google : " + String((e as Error).message).slice(0, 60)); }
   }
   const lc = langue(t);
-  if (Deno.env.get("DEEPGRAM_API_KEY") && (lc === "fr-FR" || lc === "en-US") && await reserver("tts_deepgram", t.length, 1_500_000)) {
-    try { return { audio: await deepgram(lc === "fr-FR" ? prononcerFr(t) : t, nomApp, Math.min(1.1, Math.max(0.9, facteurVitesse(ton, rythme)))), mime: "audio/wav", fournisseur: "deepgram_tts" }; }
+  let dgPlafond = false;
+  const kokoroSeul = (await voixMoteur()) === "kokoro";   // choix de l'administrateur : Deepgram mis de côté (son crédit n'est pas utilisé)
+  if (!kokoroSeul && Deno.env.get("DEEPGRAM_API_KEY") && (lc === "fr-FR" || lc === "en-US")) {
+    if (!(await reserver("tts_deepgram", t.length, 1_500_000))) dgPlafond = true;
+    else try { return { audio: await deepgram(lc === "fr-FR" ? prononcerFr(t) : t, nomApp, Math.min(1.1, Math.max(0.9, facteurVitesse(ton, rythme)))), mime: "audio/wav", fournisseur: "deepgram_tts" }; }
     catch (e) { console.log("voix Deepgram : " + String((e as Error).message).slice(0, 60)); }
   }
+  if (dgPlafond && String(Deno.env.get("KOKORO_APRES_PLAFOND") || "").toLowerCase() !== "oui") { etat.plafond = true; return null; }
   if (lc === "fr-FR" && (CARTE[nomApp] || CARTE.Koda).f && Deno.env.get("KOKORO") !== "non" && Deno.env.get("DETOURAGE_URL")) {
     try { return { audio: await voixKokoro(prononcerFr(t, "séfa"), Math.min(1.1, Number(Deno.env.get("KOKORO_VITESSE") || 0.85) * facteurVitesse(ton, rythme))), mime: "audio/wav", fournisseur: "kokoro" }; }
     catch (e) { console.log("voix Kokoro : " + String((e as Error).message).slice(0, 60)); }

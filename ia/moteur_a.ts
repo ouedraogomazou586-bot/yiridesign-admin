@@ -29,6 +29,7 @@ const TYPES: Record<string, [string, string]> = {
   promo: ["Affiche publicitaire de promotion", "an abstract colorful promotional background with soft light rays, confetti and gentle gradients, lively and modern, empty center"],
   bapteme: ["Affiche de baptême, naissance ou anniversaire", "a soft pastel celebration scene with balloons, ribbons and fluffy clouds, joyful and gentle, empty center"],
   event: ["Affiche de soirée ou d'événement", "a stage with colorful spotlights, light beams and bokeh, festive evening atmosphere, empty center"],
+  fete: ["Affiche de fête", "a festive celebration background with warm lights, colorful ribbons and soft confetti, joyful, empty center"],
   resto: ["Affiche de restaurant", "a warm restaurant table setting with plates of grilled food, spices and fresh vegetables on rustic wood, appetizing, shallow depth of field"],
 };
 const LANGS: Record<string, string> = { fr: "français", en: "English", ar: "العربية", es: "español", pt: "português", de: "Deutsch", zh: "中文" };
@@ -70,7 +71,8 @@ function promptAtelier(p: any): string {
   const theme = net(String(p.theme || "").replace(/^il_/, "").replace(/_/g, " "), 40);
   const col = (Array.isArray(p.couleurs) ? p.couleurs : []).map(hexOk).filter(Boolean).slice(0, 3).join(", ");
   const ratio = Math.min(2.5, Math.max(0.4, Number(p.ratio) || 0.8)).toFixed(2);
-  return `Poster background only. ${style}.${theme ? " Theme: " + theme + "." : ""}${col ? " Main colors: " + col + "." : ""} Aspect ratio about ${ratio} (width divided by height). Keep the center large, calm and low-contrast so text can be placed on top. ABSOLUTELY NO text, NO letters, NO numbers, NO logos, NO watermark, NO people, NO faces.`;
+  const sujet = net([p.titre, p.sous].filter(Boolean).join(" - "), 140);
+  return `Poster background only. ${style}.${theme ? " Theme: " + theme + "." : ""}${sujet ? " The poster is about: " + sujet + ". Let the scenery, objects and mood match this subject, never write it." : ""}${col ? " Main colors: " + col + "." : ""} Aspect ratio about ${ratio} (width divided by height). Keep the center large, calm and low-contrast so text can be placed on top. ABSOLUTELY NO text, NO letters, NO numbers, NO logos, NO watermark, NO people, NO faces.`;
 }
 
 export async function image(p: any) {
@@ -96,9 +98,17 @@ export async function image(p: any) {
     return { image: im, mime: "image/jpeg", fournisseur: "cloudflare" };
   }
   const ty = TYPES[String(p?.type || "")];
-  const sc = ty || SCENES[String(p?.metier || "")] || SCENES.autre;
+  const OCC: Record<string, string> = {
+    ann: "a joyful birthday party scene with colorful balloons, a decorated cake with candles, streamers and confetti, bright and cheerful, empty center",
+    nai: "a tender newborn celebration with soft pastel balloons, a wooden cradle, tiny knitted blankets and flowers, calm and warm light, empty center",
+    bap: "a serene christening celebration with white flowers, soft candles, delicate lace and gentle golden light, pure and peaceful, empty center",
+  };
+  const occ = String(p?.type) === "bapteme" ? OCC[String(p?.occ || "")] : "";
+  const fete = String(p?.type) === "fete" ? net(p?.fete, 50) : "";
+  const contenu = net(p?.contenu, 160);
+  const sc: [string, string] = fete && ty ? [ty[0], `a festive background for the celebration "${fete}", respectful decorations fitting this celebration in West Africa, warm lights, ribbons, soft confetti, joyful, empty center`] : occ && ty ? [ty[0], occ] : (ty || SCENES[String(p?.metier || "")] || SCENES.autre);
   await reserve(true);
-  const prompt = `${ty ? "High quality realistic background image of" : "Photorealistic professional photograph of"} ${sc[1]}, soft natural light, shallow depth of field, wide composition with empty space, no text, no letters, no logos, no people, background image for an advertising poster`;
+  const prompt = `${ty ? "High quality realistic background image of" : "Photorealistic professional photograph of"} ${sc[1]}${contenu ? ", themed around this poster content (let scenery, objects and mood match it, never write it): " + contenu : ""}, soft natural light, shallow depth of field, wide composition with empty space, no text, no letters, no logos, no people, background image for an advertising poster`;
   const res = await cf(Deno.env.get("CF_IMAGE_MODEL") || "@cf/black-forest-labs/flux-1-schnell", { prompt, steps: 4 });
   const img = String(res?.image || "");
   if (img.length < 2000) throw new Error("reponse_vide");
@@ -126,25 +136,50 @@ export function cleanRedac(t: string, cible: string): string {
   return o.slice(0, cible === "lettre" ? 1600 : 700);
 }
 
+// Phrases à choisir (3 propositions) : phrase avant le prénom (baptême, naissance, anniversaire) ou formule d'hommage (décès : jamais de fait inventé)
+async function phrasesType(p: any) {
+  const ty = String(p?.type || "");
+  const lang = LANGS[String(p?.lang || "fr")] || LANGS.fr;
+  let system = "", user = "";
+  if (ty === "bapteme") {
+    const occ = ({ ann: "un anniversaire", nai: "une naissance", bap: "un baptême" } as Record<string, string>)[String(p?.occ)] || "un baptême";
+    const age = /^\d{1,3}$/.test(String(p?.age || "")) ? ` L'enfant a ${p.age} ans.` : "";
+    system = `Tu écris de courtes phrases chaleureuses pour une affiche en Afrique de l'Ouest. Réponds UNIQUEMENT avec un objet JSON valide : {"p":["phrase 1","phrase 2","phrase 3"]}. Langue : ${lang}. Chaque phrase : 6 mots maximum, placée juste AVANT le prénom de l'enfant sur l'affiche, donc elle se termine de façon que le prénom suive naturellement. N'écris aucun prénom, aucun numéro, aucun prix, aucun fait inventé.`;
+    user = `Occasion : ${occ}.${age} Donne 3 phrases différentes.`;
+  } else if (ty === "deces") {
+    const ton = ({ chr: "chrétien", mus: "musulman", neu: "neutre et laïque" } as Record<string, string>)[String(p?.ton)] || "neutre et laïque";
+    system = `Tu écris de courtes formules d'hommage respectueuses pour un avis de décès en Afrique de l'Ouest. Réponds UNIQUEMENT avec un objet JSON valide : {"p":["formule 1","formule 2","formule 3"]}. Langue : ${lang}. Ton : ${ton}. Chaque formule : 9 mots maximum. N'écris aucun nom, aucune date, aucun âge, aucun lien de parenté, aucun fait sur la personne : seulement une formule de condoléances ou de prière.`;
+    user = "Donne 3 formules différentes.";
+  } else throw new Error("service_non_disponible");
+  const res = await cf(Deno.env.get("CF_TEXT_MODEL") || "@cf/meta/llama-3.1-8b-instruct", { messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: 160, temperature: 0.8 });
+  let o: any = res?.response;
+  if (typeof o === "string") { const m = o.match(/\{[\s\S]*\}/); if (!m) throw new Error("reponse_illisible"); try { o = JSON.parse(m[0]); } catch (_) { throw new Error("reponse_illisible"); } }
+  const L = (Array.isArray(o?.p) ? o.p : []).map((x: unknown) => net(x, 70)).filter((x: string) => x.length > 3).slice(0, 3);
+  if (!L.length) throw new Error("reponse_vide");
+  return { p: L, fournisseur: "cloudflare" };
+}
+
 // Textes courts pour les autres affiches : promo (titre), resto (titre + phrase), event (titre + thème), mariage (petit titre)
 async function texteType(p: any) {
   const ty = String(p?.type || "");
+  if (p?.phrases) return await phrasesType(p);
   const lang = LANGS[String(p?.lang || "fr")] || LANGS.fr;
   const champs: Record<string, string> = {
     promo: '{"t":"titre d\'offre percutant en majuscules, 4 mots maximum"}',
     resto: '{"t":"titre de menu appétissant, 4 mots maximum","s":"petite phrase gourmande, 6 mots maximum"}',
     event: '{"t":"titre d\'événement accrocheur, 5 mots maximum","s":"thème ou invitation, 7 mots maximum"}',
+    fete: '{"t":"message de voeux chaleureux et respectueux pour la fête, 6 mots maximum"}',
     mariage: '{"kicker":"petit titre romantique au-dessus des prénoms, 4 mots maximum"}',
   };
   if (!champs[ty]) throw new Error("service_non_disponible");
   const system = `Tu écris des textes courts et percutants pour une affiche en Afrique de l'Ouest. Réponds UNIQUEMENT avec un objet JSON valide, sans autre texte. Langue : ${lang}. Pas de numéro de téléphone, pas de prix, pas de nom de marque, pas de nom de personne.`;
-  const user = `Type d'affiche : ${TYPES[ty]?.[0] || ty}. Donne ce JSON : ${champs[ty]}`;
+  const user = `Type d'affiche : ${TYPES[ty]?.[0] || ty}${ty === "fete" ? " : " + net(p?.fete, 50) : ""}. Donne ce JSON : ${champs[ty]}`;
   const res = await cf(Deno.env.get("CF_TEXT_MODEL") || "@cf/meta/llama-3.1-8b-instruct", { messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: 120, temperature: 0.8 });
   let o: any = res?.response;
   if (typeof o === "string") { const m = o.match(/\{[\s\S]*\}/); if (!m) throw new Error("reponse_illisible"); try { o = JSON.parse(m[0]); } catch (_) { throw new Error("reponse_illisible"); } }
   if (!o || typeof o !== "object") throw new Error("reponse_illisible");
   const out: Record<string, string> = {};
-  const permis: Record<string, string[]> = { promo: ["t"], resto: ["t", "s"], event: ["t", "s"], mariage: ["kicker"] };
+  const permis: Record<string, string[]> = { promo: ["t"], resto: ["t", "s"], event: ["t", "s"], mariage: ["kicker"], fete: ["t"] };
   for (const k of permis[ty]) { const v = net(o[k], k === "t" ? 40 : 60); if (v) out[k] = (ty === "promo" || ty === "event") && k === "t" ? v.toUpperCase() : v; }
   if (!Object.keys(out).length) throw new Error("reponse_vide");
   return { ...out, fournisseur: "cloudflare" };
