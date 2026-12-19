@@ -5,6 +5,12 @@ import * as serveur from "./serveur.ts";
 import * as cf from "./moteur_a.ts";
 import { voixPlay } from "./voix_gratuite.ts";
 import { resoudreTon } from "./moteur_b_1_reglages.ts";
+let modeT = 0;
+async function chargerMoteur() {   // choix « cloudflare / gemini » fait dans l'application administrateur, relu toutes les 30 s
+  if (Date.now() - modeT < 30000) return;
+  modeT = Date.now();
+  try { cf.fixerMode(String(await rpc("ia_reglage_get", { p_cle: "moteur" }) || "cloudflare")); } catch (_) { /* garde le dernier choix */ }
+}
 
 async function clipSvc(_p: any) { throw new Error("service_non_disponible"); }
 async function payantAUnite(_p: any) { return {}; }   // services « app_… » : on retire seulement les crédits
@@ -142,6 +148,7 @@ export const handler = async (req: Request): Promise<Response> => {
   }
   const noterRid = async (log: unknown) => { if (rid && log != null) { try { await rpc("ia_rid_note", { p_rid: rid, p_device: device, p_kind: String(b.kind || ""), p_log: String(log) }); } catch (_) {} } };
   const kind = String(b.kind || "");
+  await chargerMoteur();
   const svc = trouver(kind);
   if (!svc) return J({ ok: false, error: "service_inconnu" }, 400);
   const msg = (e: unknown) => String((e as Error).message || e).slice(0, 60);

@@ -4,7 +4,7 @@
 
 import { avecSecours, CHAINE_TEXTE, CHAINE_IMAGE } from "./modeles.ts";
 import { viaPasserelle } from "./commun.ts";
-import { cfActif, cfSecours, imageLibre, texteVision } from "./moteur_a.ts";
+import { cfActif, cfSecours, essaiMoteurs, imageLibre, texteVision } from "./moteur_a.ts";
 const API = "https://generativelanguage.googleapis.com/v1beta/models/";
 const net = (s: unknown, n: number) => String(s ?? "").replace(/[\u0000-\u001f<>{}`]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const hex = (c: unknown) => (/^#[0-9a-f]{6}$/i.test(String(c)) ? String(c) : "");
@@ -25,15 +25,12 @@ const modeleImage = () => CHAINE_IMAGE();
 
 // Cloudflare d'abord (gratuit), Gemini en secours. « lire » transforme la réponse ; si la réponse de Cloudflare est inutilisable, Gemini prend le relais.
 async function cfPuisGemini<T>(system: string, parts: any[], maxTokens: number, lire: (t: string) => T): Promise<T & { fournisseur?: string }> {
-  if (cfActif()) {
-    try {
-      const user = parts.filter((x) => typeof x?.text === "string").map((x) => x.text).join("\n");
-      const img = parts.find((x) => x?.inlineData?.data)?.inlineData?.data;
-      const v: any = lire(await texteVision(system, user, img, maxTokens));
-      return { ...v, fournisseur: "cloudflare" };
-    } catch (e) { console.log("moteur A : " + String((e as Error).message || e).slice(0, 60)); if (!cfSecours()) throw e; }
-  }
-  return { ...(lire(await texteDepuis(system, parts, maxTokens)) as any), fournisseur: "gemini" };
+  return await essaiMoteurs(async () => {
+    const user = parts.filter((x) => typeof x?.text === "string").map((x) => x.text).join("\n");
+    const img = parts.find((x) => x?.inlineData?.data)?.inlineData?.data;
+    const v: any = lire(await texteVision(system, user, img, maxTokens));
+    return { ...v, fournisseur: "cloudflare" };
+  }, async () => ({ ...(lire(await texteDepuis(system, parts, maxTokens)) as any), fournisseur: "gemini" }), "vision");
 }
 async function texteDepuis(system: string, parts: unknown[], maxTokens: number): Promise<string> {
   const j = await appeler(modeleTexte(), {
@@ -76,11 +73,7 @@ export async function fond(p: any) {
     `Aspect ratio about ${ratio} (width divided by height). Keep the center large, calm and low-contrast so text can be placed on top. ` +
     `ABSOLUTELY NO text, NO letters, NO numbers, NO logos, NO watermark, NO people, NO faces.`;
   // moteur A d'abord (gratuit) ; moteur B en secours si moteur A échoue (sauf CF_SECOURS_GEMINI = « non »)
-  if (cfActif()) {
-    try { return { ...(await imageLibre(prompt)), fournisseur: "cloudflare" }; }
-    catch (e) { console.log("moteur A fond : " + String((e as Error).message || e).slice(0, 60)); if (!cfSecours()) throw e; }
-  }
-  return await imageDepuis(prompt);
+  return await essaiMoteurs(async () => ({ ...(await imageLibre(prompt)), fournisseur: "cloudflare" }), () => imageDepuis(prompt), "fond");
 }
 
 // ---------- Symbole de logo ----------
@@ -90,11 +83,7 @@ export async function logo(p: any) {
     `Idea: ${net(p.idee, 60) || "a clean memorable mark"}. ${c ? "Colors: " + c + ". " : ""}Style: ${net(p.style, 40) || "modern"}. ` +
     `Centered, bold clean shapes, no gradients, no shadows, on a plain pure white background. ` +
     `ABSOLUTELY NO text, NO letters, NO numbers, NO watermark, NO mockup.`;
-  if (cfActif()) {   // Cloudflare d'abord (gratuit), Gemini en secours
-    try { return { ...(await imageLibre(prompt)), fournisseur: "cloudflare" }; }
-    catch (e) { console.log("moteur A logo : " + String((e as Error).message || e).slice(0, 60)); if (!cfSecours()) throw e; }
-  }
-  return await imageDepuis(prompt);
+  return await essaiMoteurs(async () => ({ ...(await imageLibre(prompt)), fournisseur: "cloudflare" }), () => imageDepuis(prompt), "logo");
 }
 
 // ---------- Retouche de photo ----------
