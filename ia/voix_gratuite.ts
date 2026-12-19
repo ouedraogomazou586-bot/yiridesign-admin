@@ -57,9 +57,13 @@ async function google(texte: string, nomApp: string): Promise<string> {
 
 // Deepgram Aura-2 : voix françaises Agathe (femme) et Hector (homme) ; anglais : Thalia et Apollo
 // Rythme choisi par l'utilisateur (lent / normal / rapide) : Deepgram n'a pas de réglage de vitesse, on change légèrement la cadence de lecture du fichier
-const FACTEUR_DG: Record<string, number> = { lent: 0.93, rapide: 1.08 };
-const VITESSE_KOKORO: Record<string, number> = { lent: 0.72, rapide: 1.0 };
-async function deepgram(texte: string, nomApp: string, rythme = ""): Promise<string> {
+// Vitesse finale = (ton du texte) x (rythme choisi). Ex. luxe + lent = 0,92 x 0,88
+export function facteurVitesse(ton: string, rythme: string): number {
+  const base = ["luxe", "elegant", "emouvant", "doux", "serieux"].includes(ton) ? 0.92 : (["dynamique", "vente", "fete", "jeune"].includes(ton) ? 1.06 : 1);
+  const r = rythme === "lent" ? 0.88 : rythme === "rapide" ? 1.12 : 1;
+  return Math.min(1.2, Math.max(0.78, base * r));
+}
+async function deepgram(texte: string, nomApp: string, fa = 1): Promise<string> {
   const f = (CARTE[nomApp] || CARTE.Koda).f, lc = langue(texte);
   const modele = lc === "fr-FR" ? (f ? "aura-2-agathe-fr" : "aura-2-hector-fr") : (f ? "aura-2-thalia-en" : "aura-2-apollo-en");
   const r = await fetch(`https://api.deepgram.com/v1/speak?model=${modele}&encoding=linear16&sample_rate=24000&container=wav`, {
@@ -69,8 +73,7 @@ async function deepgram(texte: string, nomApp: string, rythme = ""): Promise<str
   if (!r.ok) throw new Error("deepgram_" + r.status);
   const b = new Uint8Array(await r.arrayBuffer());
   if (b.length < 2000) throw new Error("deepgram_vide");
-  const fa = FACTEUR_DG[rythme];
-  if (fa && b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57) {
+  if (fa && Math.abs(fa - 1) > 0.01 && b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57) {
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength), sr = dv.getUint32(24, true), br = dv.getUint32(28, true);
     if (sr === 24000) { dv.setUint32(24, Math.round(sr * fa), true); dv.setUint32(28, Math.round(br * fa), true); }
   }
@@ -79,11 +82,11 @@ async function deepgram(texte: string, nomApp: string, rythme = ""): Promise<str
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-async function azure(texte: string, nomApp: string, ton: string): Promise<string> {
+async function azure(texte: string, nomApp: string, ton: string, rythme = ""): Promise<string> {
   const key = Deno.env.get("AZURE_SPEECH_KEY")!, reg = Deno.env.get("AZURE_SPEECH_REGION")!;
   const f = (CARTE[nomApp] || CARTE.Koda).f;
   const voix = f ? (Deno.env.get("AZURE_VOIX_FEMME") || "fr-FR-VivienneMultilingualNeural") : (Deno.env.get("AZURE_VOIX_HOMME") || "fr-FR-RemyMultilingualNeural");
-  const vitesse = ton === "lent" ? "-10%" : ton === "rapide" ? "+10%" : ["luxe", "elegant", "emouvant", "doux"].includes(ton) ? "-8%" : (["dynamique", "vente", "fete"].includes(ton) ? "+6%" : "0%");
+  const pc = Math.round((facteurVitesse(ton, rythme) - 1) * 100), vitesse = (pc > 0 ? "+" : "") + pc + "%";
   const ssml = `<speak version="1.0" xml:lang="fr-FR" xmlns="http://www.w3.org/2001/10/synthesis"><voice name="${voix}"><prosody rate="${vitesse}">${esc(texte)}</prosody></voice></speak>`;
   const r = await fetch(`https://${reg}.tts.speech.microsoft.com/cognitiveservices/v1`, {
     method: "POST",
@@ -98,7 +101,7 @@ async function azure(texte: string, nomApp: string, ton: string): Promise<string
 }
 
 // Renvoie { audio, mime, fournisseur } ou null si aucune voix gratuite n'est disponible (pas de clé, plafond atteint, panne).
-export async function voixGratuite(texte: string, nomApp: string, ton: string): Promise<{ audio: string; mime: string; fournisseur: string } | null> {
+export async function voixGratuite(texte: string, nomApp: string, ton: string, rythme = ""): Promise<{ audio: string; mime: string; fournisseur: string } | null> {
   const t = texte.replace(/<short pause>/g, " ").replace(/\s+/g, " ").trim();
   if (Deno.env.get("GOOGLE_TTS_KEY") && await reserver("tts_google", t.length, 900_000)) {
     try { return { audio: await google(t, nomApp), mime: "audio/wav", fournisseur: "google_tts" }; }
@@ -106,15 +109,15 @@ export async function voixGratuite(texte: string, nomApp: string, ton: string): 
   }
   const lc = langue(t);
   if (Deno.env.get("DEEPGRAM_API_KEY") && (lc === "fr-FR" || lc === "en-US") && await reserver("tts_deepgram", t.length, 400_000)) {
-    try { return { audio: await deepgram(lc === "fr-FR" ? prononcerFr(t) : t, nomApp, ton), mime: "audio/wav", fournisseur: "deepgram_tts" }; }
+    try { return { audio: await deepgram(lc === "fr-FR" ? prononcerFr(t) : t, nomApp, Math.min(1.1, Math.max(0.9, facteurVitesse(ton, rythme)))), mime: "audio/wav", fournisseur: "deepgram_tts" }; }
     catch (e) { console.log("voix Deepgram : " + String((e as Error).message).slice(0, 60)); }
   }
   if (lc === "fr-FR" && (CARTE[nomApp] || CARTE.Koda).f && Deno.env.get("KOKORO") !== "non" && Deno.env.get("DETOURAGE_URL")) {
-    try { return { audio: await voixKokoro(prononcerFr(t, "séfa"), VITESSE_KOKORO[ton]), mime: "audio/wav", fournisseur: "kokoro" }; }
+    try { return { audio: await voixKokoro(prononcerFr(t, "séfa"), Math.min(1.1, Number(Deno.env.get("KOKORO_VITESSE") || 0.85) * facteurVitesse(ton, rythme))), mime: "audio/wav", fournisseur: "kokoro" }; }
     catch (e) { console.log("voix Kokoro : " + String((e as Error).message).slice(0, 60)); }
   }
   if (Deno.env.get("AZURE_SPEECH_KEY") && Deno.env.get("AZURE_SPEECH_REGION") && await reserver("tts_azure", t.length, 480_000)) {
-    try { return { audio: await azure(t, nomApp, ton), mime: "audio/wav", fournisseur: "azure_tts" }; }
+    try { return { audio: await azure(t, nomApp, ton, rythme), mime: "audio/wav", fournisseur: "azure_tts" }; }
     catch (e) { console.log("voix Azure : " + String((e as Error).message).slice(0, 60)); }
   }
   return null;

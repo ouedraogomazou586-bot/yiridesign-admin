@@ -119,8 +119,8 @@ export async function voix(p: any) {
   const homme = String(p.voix) === "homme";
   const nom = choix || ((p.voix === "femme" || homme) ? (homme ? "Charon" : "Kore") : (VOIX_PAR_SECTEUR[p.catCode || ""] || "Koda"));
   // 1) voix gratuites (Google Chirp 3 HD, puis Azure F0), sous plafond mensuel ; 2) Gemini seulement en dernier recours
-  const rythme = ["lent", "rapide"].includes(String(p.ton)) ? String(p.ton) : "";
-  const g = await voixGratuite(texte, choix || (homme ? "homme" : p.voix === "femme" ? "femme" : nom), rythme || ton);
+  const rythme = ["lent", "rapide"].includes(String(p.rythme)) ? String(p.rythme) : "";
+  const g = await voixGratuite(texte, choix || (homme ? "homme" : p.voix === "femme" ? "femme" : nom), ton, rythme);
   if (g) return g;
   // Gemini (payant) : coupé tant que VOIX_GEMINI n'est pas réglé sur « oui »
   if (!Deno.env.get("GEMINI_API_KEY") || Deno.env.get("VOIX_GEMINI") !== "oui") throw new Error("fournisseur_non_configure");
