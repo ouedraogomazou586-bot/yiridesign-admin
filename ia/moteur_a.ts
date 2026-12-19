@@ -96,7 +96,13 @@ export async function image(p: any) {
     return { image: im, mime: "image/jpeg", fournisseur: "cloudflare" };
   }
   const ty = TYPES[String(p?.type || "")];
-  const sc = ty || SCENES[String(p?.metier || "")] || SCENES.autre;
+  const OCC: Record<string, string> = {
+    ann: "a joyful birthday party scene with colorful balloons, a decorated cake with candles, streamers and confetti, bright and cheerful, empty center",
+    nai: "a tender newborn celebration with soft pastel balloons, a wooden cradle, tiny knitted blankets and flowers, calm and warm light, empty center",
+    bap: "a serene christening celebration with white flowers, soft candles, delicate lace and gentle golden light, pure and peaceful, empty center",
+  };
+  const occ = String(p?.type) === "bapteme" ? OCC[String(p?.occ || "")] : "";
+  const sc: [string, string] = occ && ty ? [ty[0], occ] : (ty || SCENES[String(p?.metier || "")] || SCENES.autre);
   await reserve(true);
   const prompt = `${ty ? "High quality realistic background image of" : "Photorealistic professional photograph of"} ${sc[1]}, soft natural light, shallow depth of field, wide composition with empty space, no text, no letters, no logos, no people, background image for an advertising poster`;
   const res = await cf(Deno.env.get("CF_IMAGE_MODEL") || "@cf/black-forest-labs/flux-1-schnell", { prompt, steps: 4 });
