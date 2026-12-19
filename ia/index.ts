@@ -3,6 +3,8 @@ import { CORS, J, rpc } from "./commun.ts";
 import * as moteurB from "./moteur_b.ts";
 import * as serveur from "./serveur.ts";
 import * as cf from "./moteur_a.ts";
+import { voixPlay } from "./voix_gratuite.ts";
+import { resoudreTon } from "./moteur_b_1_reglages.ts";
 
 async function clipSvc(_p: any) { throw new Error("service_non_disponible"); }
 async function payantAUnite(_p: any) { return {}; }   // services « app_… » : on retire seulement les crédits
@@ -27,7 +29,7 @@ const SERVICES: Record<string, (p: any) => Promise<unknown>> = {
   cf_texte: (p) => (p?.redac || p?.improve) ? moteurB.text(p) : cf.texte(p),   // CV et « Améliorer » : même rédaction que le service payant (moteur A d'abord)
   cf_image: cf.image,
   soustitres: cf.calage, // sous-titres calés sur la voix off (Cloudflare Whisper), gratuit
-  voix_cf: cf.voix,      // voix off Cloudflare gratuite : inactive tant que le secret CF_TTS_MODEL n'est pas réglé    // moteur A (gratuit) : fond réaliste des affiches métier, version Play et APK seulement
+  voix_cf: (p) => voixPlay(p, resoudreTon),      // voix off Cloudflare gratuite : inactive tant que le secret CF_TTS_MODEL n'est pas réglé    // moteur A (gratuit) : fond réaliste des affiches métier, version Play et APK seulement
   clip: clipSvc,
 };
 
@@ -63,7 +65,7 @@ async function limitesAdmin(): Promise<Record<string, number>> {
   return limCache.v;
 }
 async function limiteJour(kg: string): Promise<number> {
-  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf: 4, studio: 5, detour: 10, voix_cf: 10, soustitres: 30 };
+  const defaut: Record<string, number> = { scan: 5, ocr: 10, bg: 10, corr: 20, pdf: 5, cf: 4, studio: 5, detour: 10, voix_cf: 3, soustitres: 30 };
   const adm = Number((await limitesAdmin())[kg] || 0);
   if (adm > 0) return Math.max(1, Math.min(200, adm));
   const env = Number(Deno.env.get("PLAY_GRATUIT_" + kg.toUpperCase()) || (kg === "scan" ? Deno.env.get("SCAN_GRATUIT_JOUR") : "") || 0);
@@ -159,7 +161,7 @@ export const handler = async (req: Request): Promise<Response> => {
     // Portrait studio et détourage Cloudflare : un plafond global COMMUN (160 par jour par défaut, secret CF_IMAGES_PLAFOND_JOUR), pour rester sous les 5 000 détourages gratuits par mois de Cloudflare
     const cfImg = kg === "studio" || kg === "detour";
     // Plafonds globaux par défaut pour les services qui consomment le quota gratuit Cloudflare (réglables : FREE_PLAFOND_<SERVICE>, ex. FREE_PLAFOND_SOUSTITRES)
-    const GM_DEFAUT: Record<string, number> = { soustitres: 200, cf: 500, voix_cf: 100 };
+    const GM_DEFAUT: Record<string, number> = { soustitres: 200, cf: 500, voix_cf: 200 };
     const gm = Math.max(0, Math.min(100000, Number((cfImg ? Deno.env.get("CF_IMAGES_PLAFOND_JOUR") || Deno.env.get("STUDIO_PLAFOND_JOUR") || 160 : 0) || Deno.env.get("FREE_PLAFOND_" + kg.toUpperCase()) || GM_DEFAUT[kg] || Deno.env.get("FREE_PLAFOND_JOUR") || 3000)));
     const gk = cfImg ? "g_cfimg" : "g_" + kg;
     if (!device) return J({ ok: false, error: "service_non_disponible", debite: false }, 400);
