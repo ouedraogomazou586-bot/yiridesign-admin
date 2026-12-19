@@ -3,6 +3,17 @@
 // Règle d'or : un doute ne bloque jamais un service qui n'a pas de sonde (en cas d'erreur de la sonde elle-même, on laisse passer).
 import * as cf from "./moteur_a.ts";
 import * as moteurB from "./moteur_b.ts";
+import { rpc } from "./commun.ts";
+
+// Interrupteur de l'application administrateur (table ia_reglages, clé dispo_controle : « oui » par défaut ou « non »), relu toutes les 30 s
+let ctrlOn = true, ctrlT = 0;
+async function controleActif(): Promise<boolean> {
+  if (String(Deno.env.get("DISPO_CONTROLE") || "").toLowerCase() === "non") return false;   // secret de secours
+  if (Date.now() - ctrlT < 30000) return ctrlOn;
+  ctrlT = Date.now();
+  try { ctrlOn = String(await rpc("ia_reglage_get", { p_cle: "dispo_controle" }) || "oui") !== "non"; } catch (_) { /* garde le dernier choix */ }
+  return ctrlOn;
+}
 
 // Ton serveur (lecture de documents, PDF, détourage, voix Kokoro) : page de santé
 async function sondeServeur(): Promise<Record<string, unknown> | null> {
@@ -21,10 +32,10 @@ let vpsEtat: Record<string, unknown> | null = null;
 
 // Règles de prudence : on ne bloque un service que sur une preuve nette de panne. Pour tout le reste, l'essai réel décide :
 // comme les crédits ne sont retirés qu'une fois le résultat prêt, un échec réel ne coûte rien à l'utilisateur.
-// Secours : le secret DISPO_CONTROLE = « non » coupe toutes ces vérifications d'un seul coup.
+// Interrupteur : bouton dans l'application administrateur (ou secours : secret DISPO_CONTROLE = « non »).
 export async function disponible(kind: string): Promise<boolean> {
   try {
-    if (String(Deno.env.get("DISPO_CONTROLE") || "").toLowerCase() === "non") return true;
+    if (!(await controleActif())) return true;
     // Correction et style : le même moteur de texte que celui qui fera le travail (Cloudflare seul)
     if (/^(corr[1-4]|style[1-4]|corr_essai)$/.test(kind)) return await cf.sondeCF();
     // Scanner, PDF, détourage rapide : ton serveur seul
