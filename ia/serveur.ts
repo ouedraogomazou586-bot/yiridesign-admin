@@ -112,13 +112,13 @@ export async function scan(p: any) {
   if (!r.ok) throw new Error("scan_" + r.status);
   const j = await r.json();
   if (!j?.ok || !j?.image) throw new Error("scan_vide");
-  let texte = j.texte, relu = "";
+  let texte = j.texte, relu = "", avis = "";
   if (body.ocr) {
-    try { const t = await relireCF(j.image, j.mots, j.ocr, body.lang, 135_000 - (Date.now() - t0)); if (t) { texte = t; relu = "cf"; } }
+    try { const t = await relireCF(j.image, j.mots, j.ocr, body.lang, 135_000 - (Date.now() - t0)); if (t.texte) { texte = t.texte; relu = "cf"; } avis = t.avis; }
     catch (e) { console.error("scan : relecture Cloudflare impossible", e instanceof Error ? e.message : e); }
   }
   // mots (avec leur position) restent ceux du serveur : ils servent au texte invisible du PDF ; « texte » (copier, partager) peut venir de la relecture
-  return { image: j.image, mime: "image/jpeg", q: j.q, bords: j.bords, w: j.w, h: j.h, mots: j.mots, texte, ocr: j.ocr, rendu: j.rendu, ...(relu ? { relu } : {}), fournisseur: "serveur" };
+  return { image: j.image, mime: "image/jpeg", q: j.q, bords: j.bords, w: j.w, h: j.h, mots: j.mots, texte, ocr: j.ocr, rendu: j.rendu, ...(relu ? { relu } : {}), ...(avis ? { avis } : {}), fournisseur: "serveur" };
 }
 
 // ===== Renfort de lecture (Cloudflare Workers AI, modèle de vision) =====
@@ -132,7 +132,7 @@ export function lectureFaible(mots: unknown, etat: unknown): boolean {
   if (etat !== "ok" || M.length === 0) return false;      // lecture absente ou en erreur sur le serveur : rien à comparer
   const conf = M.reduce((a: number, m: any) => a + (Number(m.c) || 0), 0) / M.length;
   const douteux = M.filter((m: any) => (Number(m.c) || 0) < 60).length / M.length;
-  return conf < 78 || douteux > 0.25;
+  return conf < 88 || douteux > 0.12;   // seuils resserrés : la relecture Cloudflare intervient plus souvent pour un texte plus juste
 }
 export function nettoyerRelecture(t: string): string {
   let s = String(t || "").replace(/\r/g, "").trim();
@@ -141,17 +141,19 @@ export function nettoyerRelecture(t: string): string {
   if (/^\[?(aucun texte|no text)\]?\.?$/i.test(s)) return "";
   return s.slice(0, 20000);
 }
-async function relireCF(imageB64: string, mots: unknown, etat: unknown, lang: string, resteMs = 30_000): Promise<string> {
-  if (Deno.env.get("SCAN_RELECTURE") === "0" || resteMs < 12_000) return ""; // la fonction a une durée limitée : pas de relecture si le serveur a déjà pris presque tout le temps
+async function relireCF(imageB64: string, mots: unknown, etat: unknown, lang: string, resteMs = 30_000): Promise<{ texte: string; avis: string }> {
+  const vide = { texte: "", avis: "" };
+  if (Deno.env.get("SCAN_RELECTURE") === "0" || resteMs < 12_000) return vide; // la fonction a une durée limitée : pas de relecture si le serveur a déjà pris presque tout le temps
   const id = Deno.env.get("CF_ACCOUNT_ID"), tk = Deno.env.get("CF_AI_TOKEN");
-  if (!id || !tk || !lectureFaible(mots, etat)) return "";
-  const max = Math.max(1, Math.min(2000, Number(Deno.env.get("CF_PLAFOND_RELECTURE_JOUR") || 100)));
+  if (!id || !tk || !lectureFaible(mots, etat)) return vide;
+  const max = Math.max(1, Math.min(2000, Number(Deno.env.get("CF_PLAFOND_RELECTURE_JOUR") || 200)));
   const st = await rpc("ia_gratuit", { p_device: "__global", p_kind: "cf_relecture", p_max: max, p_prendre: true });
-  if (!st?.ok) return "";                                  // plafond du jour atteint : on n'entame pas la réserve gratuite
+  if (!st?.ok) return vide;                                  // plafond du jour atteint : on n'entame pas la réserve gratuite
   const model = Deno.env.get("CF_VISION_MODEL") || "@cf/meta/llama-4-scout-17b-16e-instruct";
   const consigne = "Tu es un outil de transcription (OCR). Recopie EXACTEMENT le texte visible sur cette page scannée, langue principale : " + (LANGUE[lang] || "français") +
     ". Garde l'ordre de lecture et les retours à la ligne. N'invente rien, ne corrige rien, ne traduis rien, n'ajoute aucun commentaire. " +
     "Si un mot est illisible, écris [illisible]. S'il n'y a aucun texte, réponds seulement : [aucun texte].";
+  const avisP = avisPhoto(imageB64, id, tk, model, Math.min(25_000, resteMs));
   const r = await viaPasserelle(`https://api.cloudflare.com/client/v4/accounts/${id}/ai/run/${model}`, {
     method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -167,8 +169,27 @@ async function relireCF(imageB64: string, mots: unknown, etat: unknown, lang: st
   const t = nettoyerRelecture(String(brut));
   // garde-fou : la relecture ne doit pas être beaucoup plus pauvre que la lecture du serveur
   const avant = Array.isArray(mots) ? (mots as any[]).map((m) => m?.t || "").join(" ").replace(/\s+/g, "").length : 0;
-  if (t.replace(/\s+/g, "").length < Math.max(2, avant * 0.5)) return "";
-  return t;
+  const avis = await avisP;
+  if (t.replace(/\s+/g, "").length < Math.max(2, avant * 0.5)) return { texte: "", avis };
+  return { texte: t, avis };
+}
+// Avis sur la photo (un seul mot) : aide la personne à refaire une meilleure photo. Échec ou doute : aucun avis.
+async function avisPhoto(imageB64: string, id: string, tk: string, model: string, ms: number): Promise<string> {
+  try {
+    const r = await viaPasserelle(`https://api.cloudflare.com/client/v4/accounts/${id}/ai/run/${model}`, {
+      method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: [{ type: "text", text: "Look at this scanned document page. Answer with exactly ONE word among: ok, blurry, dark, cutoff, glare. blurry = text out of focus; dark = too dark or shadowed; cutoff = part of the page is missing at an edge; glare = bright reflection hides text; ok = readable." }, { type: "image_url", image_url: { url: "data:image/jpeg;base64," + imageB64 } }] }],
+        max_tokens: 6, temperature: 0,
+      }),
+      signal: AbortSignal.timeout(ms),
+    });
+    if (!r.ok) return "";
+    const jr = await r.json();
+    const res = jr?.result, brut = String(typeof res?.response === "string" ? res.response : (res?.choices?.[0]?.message?.content ?? "")).toLowerCase();
+    const m = brut.match(/blurry|dark|cutoff|glare/);
+    return m ? m[0] : "";
+  } catch { return ""; }
 }
 
 // Lecture du texte d'une photo sur ton serveur (0 F). Si la lecture est trop incertaine (écriture à la main, photo floue),
