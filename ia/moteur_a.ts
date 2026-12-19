@@ -330,6 +330,8 @@ export async function document(p: any) {
   let system = "", max = 1500;
   if (mode === "resume") {
     system = `Tu résumes des documents. Écris un résumé fidèle de 3 à 6 phrases courtes, dans la langue du texte (${lang} si elle n'est pas évidente). ` + garde; max = 500;
+  } else if (mode === "resume_par") {
+    system = "Tu résumes des documents. Le texte est une suite de paragraphes numérotés [n]. Pour CHAQUE paragraphe, écris une seule ligne : son numéro [n] suivi d'un résumé de 20 mots maximum, dans la langue du texte. Une ligne par paragraphe, sans en sauter. " + garde; max = 1200;
   } else if (mode === "traduire") {
     const cible = DOC_LANGS[String(p?.cible || "")];
     if (!cible) throw new Error("service_non_disponible");
