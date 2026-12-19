@@ -71,7 +71,8 @@ function promptAtelier(p: any): string {
   const theme = net(String(p.theme || "").replace(/^il_/, "").replace(/_/g, " "), 40);
   const col = (Array.isArray(p.couleurs) ? p.couleurs : []).map(hexOk).filter(Boolean).slice(0, 3).join(", ");
   const ratio = Math.min(2.5, Math.max(0.4, Number(p.ratio) || 0.8)).toFixed(2);
-  return `Poster background only. ${style}.${theme ? " Theme: " + theme + "." : ""}${col ? " Main colors: " + col + "." : ""} Aspect ratio about ${ratio} (width divided by height). Keep the center large, calm and low-contrast so text can be placed on top. ABSOLUTELY NO text, NO letters, NO numbers, NO logos, NO watermark, NO people, NO faces.`;
+  const sujet = net([p.titre, p.sous].filter(Boolean).join(" - "), 140);
+  return `Poster background only. ${style}.${theme ? " Theme: " + theme + "." : ""}${sujet ? " The poster is about: " + sujet + ". Let the scenery, objects and mood match this subject, never write it." : ""}${col ? " Main colors: " + col + "." : ""} Aspect ratio about ${ratio} (width divided by height). Keep the center large, calm and low-contrast so text can be placed on top. ABSOLUTELY NO text, NO letters, NO numbers, NO logos, NO watermark, NO people, NO faces.`;
 }
 
 export async function image(p: any) {
@@ -104,9 +105,10 @@ export async function image(p: any) {
   };
   const occ = String(p?.type) === "bapteme" ? OCC[String(p?.occ || "")] : "";
   const fete = String(p?.type) === "fete" ? net(p?.fete, 50) : "";
+  const contenu = net(p?.contenu, 160);
   const sc: [string, string] = fete && ty ? [ty[0], `a festive background for the celebration "${fete}", respectful decorations fitting this celebration in West Africa, warm lights, ribbons, soft confetti, joyful, empty center`] : occ && ty ? [ty[0], occ] : (ty || SCENES[String(p?.metier || "")] || SCENES.autre);
   await reserve(true);
-  const prompt = `${ty ? "High quality realistic background image of" : "Photorealistic professional photograph of"} ${sc[1]}, soft natural light, shallow depth of field, wide composition with empty space, no text, no letters, no logos, no people, background image for an advertising poster`;
+  const prompt = `${ty ? "High quality realistic background image of" : "Photorealistic professional photograph of"} ${sc[1]}${contenu ? ", themed around this poster content (let scenery, objects and mood match it, never write it): " + contenu : ""}, soft natural light, shallow depth of field, wide composition with empty space, no text, no letters, no logos, no people, background image for an advertising poster`;
   const res = await cf(Deno.env.get("CF_IMAGE_MODEL") || "@cf/black-forest-labs/flux-1-schnell", { prompt, steps: 4 });
   const img = String(res?.image || "");
   if (img.length < 2000) throw new Error("reponse_vide");
