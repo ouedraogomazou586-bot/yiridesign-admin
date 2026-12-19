@@ -75,7 +75,30 @@ function promptAtelier(p: any): string {
   return `Poster background only. ${style}.${theme ? " Theme: " + theme + "." : ""}${sujet ? " The poster is about: " + sujet + ". Let the scenery, objects and mood match this subject, never write it." : ""}${col ? " Main colors: " + col + "." : ""} Aspect ratio about ${ratio} (width divided by height). Keep the center large, calm and low-contrast so text can be placed on top. ABSOLUTELY NO text, NO letters, NO numbers, NO logos, NO watermark, NO people, NO faces.`;
 }
 
+// Décors pour le Portrait studio : texte seul, JAMAIS de photo de personne envoyée au moteur. La personne découpée est collée par l'application, son visage reste donc celui de la photo.
+const DECOR: Record<string, string> = {
+  studio: "empty professional photo studio backdrop, smooth neutral grey wall with soft gradient light, clean floor, no objects",
+  chaud: "empty cozy studio backdrop, warm beige and golden tones, soft window light on a plain wall, elegant and calm",
+  bureau: "empty modern office background, softly blurred desks and large windows, bright daylight, shallow depth of field",
+  salon: "empty elegant living room background, softly blurred sofa and warm lamps, cozy light, shallow depth of field",
+  jardin: "empty green garden background, softly blurred trees and flowers, gentle sunlight, shallow depth of field",
+  ville: "empty modern city street background, softly blurred buildings and lights, evening glow, shallow depth of field",
+  marbre: "empty luxury backdrop, white marble wall with subtle veins, soft studio light, refined",
+  plage: "empty tropical beach background, softly blurred sea and palm trees, bright sunny sky, shallow depth of field",
+  fete: "empty festive celebration background, softly blurred colorful lights and ribbons, warm joyful mood, shallow depth of field",
+};
 export async function image(p: any) {
+  if (p?.decor) {
+    const st = DECOR[String(p.decor)];
+    if (!st) throw new Error("service_non_disponible");
+    const ratio = Math.min(2.5, Math.max(0.4, Number(p.ratio) || 0.8)).toFixed(2);
+    await reserve(true);
+    const pr = `Background photograph only. ${st}. Aspect ratio about ${ratio} (width divided by height). Keep the center calm and uncluttered. ABSOLUTELY NO people, NO faces, NO hands, NO text, NO letters, NO logos, NO watermark.`;
+    const r = await cf(Deno.env.get("CF_IMAGE_MODEL") || "@cf/black-forest-labs/flux-1-schnell", { prompt: pr, steps: 4 });
+    const im = String(r?.image || "");
+    if (im.length < 2000) throw new Error("reponse_vide");
+    return { image: im, mime: "image/jpeg", fournisseur: "cloudflare" };
+  }
   if (p?.sujet) {
     // Fond de vidéo : image propre au sujet de la vidéo, sans texte ni visage
     const sujet = net(p.sujet, 160);
