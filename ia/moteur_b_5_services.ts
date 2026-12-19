@@ -259,13 +259,19 @@ export async function doc(p: any) {
     });
 }
 
+// Correction : Cloudflare uniquement, sans repli sur Gemini (choix du propriétaire)
+async function cfSeul<T>(system: string, parts: any[], maxTokens: number, lire: (t: string) => T): Promise<T & { fournisseur?: string }> {
+  const user = parts.filter((x) => typeof x?.text === "string").map((x) => x.text).join("\n");
+  const v: any = lire(await texteVision(system, user, undefined, maxTokens));
+  return { ...v, fournisseur: "cloudflare" };
+}
 // ---------- Correction de grammaire et de style (corr1..4, style1..4, corr_essai) ----------
 export async function corriger(p: any, kind = "corr") {
   const texte = String(p.texte || "").slice(0, 9000);
   if (texte.trim().length < 5) throw new Error("texte_vide");
   const style = /^style/.test(kind);
   const lang = net(p.lang || "fr", 5);
-  return await cfPuisGemini(
+  return await cfSeul(
     "Tu es correcteur professionnel. Langue du texte : " + lang + ". " +
     (style
       ? "Propose seulement des améliorations de style (formulation plus claire, élégante, naturelle), sans changer le sens ni les faits. "
