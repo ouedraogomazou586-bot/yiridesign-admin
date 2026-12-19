@@ -121,7 +121,8 @@ export async function voix(p: any) {
   // 1) voix gratuites (Google Chirp 3 HD, puis Azure F0), sous plafond mensuel ; 2) Gemini seulement en dernier recours
   const g = await voixGratuite(texte, choix || (homme ? "homme" : p.voix === "femme" ? "femme" : nom), ton);
   if (g) return g;
-  if (!Deno.env.get("GEMINI_API_KEY") || Deno.env.get("VOIX_GEMINI") === "non") throw new Error("fournisseur_non_configure");
+  // Gemini (payant) : coupé tant que VOIX_GEMINI n'est pas réglé sur « oui »
+  if (!Deno.env.get("GEMINI_API_KEY") || Deno.env.get("VOIX_GEMINI") !== "oui") throw new Error("fournisseur_non_configure");
   try {
     return { audio: await voixInteractions(texte, nom, consigne), mime: "audio/wav" };
   } catch (e) {
