@@ -74,6 +74,19 @@ function promptAtelier(p: any): string {
 }
 
 export async function image(p: any) {
+  if (p?.sujet) {
+    // Fond de vidéo : image propre au sujet de la vidéo, sans texte ni visage
+    const sujet = net(p.sujet, 160);
+    if (sujet.length < 2) throw new Error("service_non_disponible");
+    const col = (Array.isArray(p.couleurs) ? p.couleurs : []).map(hexOk).filter(Boolean).slice(0, 3).join(", ");
+    const ratio = Math.min(2.5, Math.max(0.4, Number(p.ratio) || 0.56)).toFixed(2);
+    await reserve(true);
+    const pr = `Cinematic background image for a promotional video about: ${sujet}. Atmospheric scene, soft depth of field, rich lighting, related to the subject, no people, no faces, no text, no letters, no logo, no watermark.${col ? " Main colors: " + col + "." : ""} Aspect ratio about ${ratio} (width divided by height). Keep the center calm and low-contrast so text stays readable.`;
+    const r = await cf(Deno.env.get("CF_IMAGE_MODEL") || "@cf/black-forest-labs/flux-1-schnell", { prompt: pr, steps: 4 });
+    const im = String(r?.image || "");
+    if (im.length < 2000) throw new Error("reponse_vide");
+    return { image: im, mime: "image/jpeg", fournisseur: "cloudflare" };
+  }
   if (p?.svcId) {
     const pr = promptAtelier(p);
     await reserve(true);
