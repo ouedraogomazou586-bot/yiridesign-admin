@@ -1,0 +1,3 @@
+-- Limites réglables : ajout des outils du document (cfdoc) et valeurs Play du 19/12/2026
+-- (appliqué dans Supabase via la migration « limites_cfdoc »)
+-- Valeurs : cf 3, cfdoc 5, corr 10, studio 3, detour 5, soustitres 15, voix_cf 2, ocr 6
