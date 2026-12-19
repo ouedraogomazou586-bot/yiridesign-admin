@@ -4,6 +4,7 @@ import * as moteurB from "./moteur_b.ts";
 import * as serveur from "./serveur.ts";
 import * as cf from "./moteur_a.ts";
 import { voixPlay } from "./voix_gratuite.ts";
+import { disponible } from "./dispo.ts";
 import { resoudreTon } from "./moteur_b_1_reglages.ts";
 let modeT = 0;
 async function chargerMoteur() {   // choix « cloudflare / gemini » fait dans l'application administrateur, relu toutes les 30 s
@@ -78,17 +79,6 @@ async function limiteJour(kg: string): Promise<number> {
   if (adm > 0) return Math.max(1, Math.min(200, adm));
   const env = Number(Deno.env.get("PLAY_GRATUIT_" + kg.toUpperCase()) || (kg === "scan" ? Deno.env.get("SCAN_GRATUIT_JOUR") : "") || 0);
   return Math.max(1, Math.min(200, env > 0 ? env : defaut[kg] || 5));
-}
-
-// Le moteur du service répond-il en ce moment ? (essai minimal gardé en mémoire ; un doute ne bloque jamais les services qui n'ont pas de sonde)
-async function disponible(kind: string): Promise<boolean> {
-  try {
-    if (kind === "voix" || /^app_/.test(kind)) return true;
-    if (/^(corr[1-4]|style[1-4]|corr_essai|cf_)/.test(kind)) return await cf.sondeCF();   // Cloudflare seul
-    const ordre = cf.cfDabord() ? [cf.sondeCF, moteurB.sondeGemini] : [moteurB.sondeGemini, cf.sondeCF];
-    for (const sonde of ordre) { if (await sonde()) return true; }
-    return false;
-  } catch (_) { return true; }
 }
 
 async function verifier(kind: string, device: string) {
@@ -218,6 +208,7 @@ export const handler = async (req: Request): Promise<Response> => {
   if (APRES.has(kind)) {
     // 1) vérifier le solde SANS rien retirer  2) faire le travail  3) retirer les crédits seulement si le résultat est prêt
     try { await verifier(kind, device); } catch (e) { return J({ ok: false, error: pub(e), debite: false }, 402); }
+    if (!(await disponible(kind))) return J({ ok: false, error: "service_indisponible", debite: false }, 503);   // inutile de commencer un long travail si le moteur ne répond pas
     let out: Record<string, unknown>;
     try { out = await svc(b.payload || {}) as Record<string, unknown>; }
     catch (e) { await noter(/fournisseur_(429|402|403)$/.test(msg(e)) ? "gemini_quota" : "?", false, false); return J({ ok: false, error: pub(e), debite: false }, 502); }
