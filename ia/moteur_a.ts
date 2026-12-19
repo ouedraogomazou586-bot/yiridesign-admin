@@ -363,17 +363,22 @@ export async function document(p: any) {
 // ---------- Sonde de disponibilité (avant de retirer des crédits) ----------
 // Un très petit essai, gardé en mémoire 60 s (15 s après un échec), pour savoir si le moteur répond avant de facturer.
 const sondes: Record<string, { t: number; ok: boolean }> = {};
-export async function sondeAvecMemoire(nom: string, essai: () => Promise<unknown>): Promise<boolean> {
+const enCours: Record<string, Promise<boolean>> = {};
+export function sondeAvecMemoire(nom: string, essai: () => Promise<unknown>): Promise<boolean> {
   const m = sondes[nom];
-  if (m && Date.now() - m.t < (m.ok ? 60_000 : 10_000)) return m.ok;
-  // Fiabilité : un échec n'est retenu qu'après DEUX essais à quelques instants d'écart (un raté isolé ne doit jamais bloquer un service)
-  let ok = false;
-  for (let k = 0; k < 2 && !ok; k++) {
-    if (k > 0) await new Promise((r) => setTimeout(r, 800));
-    try { await Promise.race([essai(), new Promise((_, rej) => setTimeout(() => rej(new Error("delai")), 7000))]); ok = true; } catch (_) { ok = false; }
-  }
-  sondes[nom] = { t: Date.now(), ok };
-  return ok;
+  if (m && Date.now() - m.t < (m.ok ? 60_000 : 10_000)) return Promise.resolve(m.ok);
+  if (enCours[nom]) return enCours[nom];   // plusieurs clients au même instant : un seul essai pour tous
+  enCours[nom] = (async () => {
+    // Fiabilité : un échec n'est retenu qu'après DEUX essais à quelques instants d'écart (un raté isolé ne doit jamais bloquer un service)
+    let ok = false;
+    for (let k = 0; k < 2 && !ok; k++) {
+      if (k > 0) await new Promise((r) => setTimeout(r, 800));
+      try { await Promise.race([essai(), new Promise((_, rej) => setTimeout(() => rej(new Error("delai")), 7000))]); ok = true; } catch (_) { ok = false; }
+    }
+    sondes[nom] = { t: Date.now(), ok };
+    return ok;
+  })().finally(() => { delete enCours[nom]; });
+  return enCours[nom];
 }
 export const sondeCF = () => cfActif()
   ? sondeAvecMemoire("cf", () => texteVision("Réponds ok.", "ok", undefined, 3).catch((e) => { if (/reponse_vide/.test(String((e as Error).message || e))) return "ok"; throw e; }))
