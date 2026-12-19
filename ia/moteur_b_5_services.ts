@@ -4,7 +4,7 @@
 
 import { avecSecours, CHAINE_TEXTE, CHAINE_IMAGE } from "./modeles.ts";
 import { viaPasserelle } from "./commun.ts";
-import { cfActif, cfSecours, essaiMoteurs, imageLibre, texteVision } from "./moteur_a.ts";
+import { cfActif, cfSecours, essaiMoteurs, imageLibre, texteVision, sondeAvecMemoire } from "./moteur_a.ts";
 const API = "https://generativelanguage.googleapis.com/v1beta/models/";
 const net = (s: unknown, n: number) => String(s ?? "").replace(/[\u0000-\u001f<>{}`]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const hex = (c: unknown) => (/^#[0-9a-f]{6}$/i.test(String(c)) ? String(c) : "");
@@ -289,3 +289,6 @@ export async function corriger(p: any, kind = "corr") {
       return { c };
     });
 }
+
+// Sonde Gemini : un essai minimal (1 mot), gardé en mémoire 60 s
+export const sondeGemini = () => sondeAvecMemoire("gemini", () => texteDepuis("Réponds ok.", [{ text: "ok" }], 3));

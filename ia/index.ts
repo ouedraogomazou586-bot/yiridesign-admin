@@ -4,6 +4,7 @@ import * as moteurB from "./moteur_b.ts";
 import * as serveur from "./serveur.ts";
 import * as cf from "./moteur_a.ts";
 import { voixPlay } from "./voix_gratuite.ts";
+import { disponible } from "./dispo.ts";
 import { resoudreTon } from "./moteur_b_1_reglages.ts";
 let modeT = 0;
 async function chargerMoteur() {   // choix « cloudflare / gemini » fait dans l'application administrateur, relu toutes les 30 s
@@ -204,9 +205,12 @@ export const handler = async (req: Request): Promise<Response> => {
     await noter(prov, true, secours);
     return J({ ok: true, gratuit: true, reste: pr?.reste ?? null, ...(out as object) });
   }
-  if (APRES.has(kind)) {
+  // Tous les services qui font un vrai travail sont maintenant « payés une fois le résultat prêt » : si le moteur échoue, aucun crédit n'a été retiré, donc rien à rembourser.
+  // Seuls les services internes « app_… » (aucun travail côté serveur) retirent les crédits tout de suite.
+  if (APRES.has(kind) || !/^app_/.test(kind)) {
     // 1) vérifier le solde SANS rien retirer  2) faire le travail  3) retirer les crédits seulement si le résultat est prêt
     try { await verifier(kind, device); } catch (e) { return J({ ok: false, error: pub(e), debite: false }, 402); }
+    if (!(await disponible(kind))) return J({ ok: false, error: "service_indisponible", debite: false }, 503);   // inutile de commencer un long travail si le moteur ne répond pas
     let out: Record<string, unknown>;
     try { out = await svc(b.payload || {}) as Record<string, unknown>; }
     catch (e) { await noter(/fournisseur_(429|402|403)$/.test(msg(e)) ? "gemini_quota" : "?", false, false); return J({ ok: false, error: pub(e), debite: false }, 502); }
@@ -219,6 +223,8 @@ export const handler = async (req: Request): Promise<Response> => {
     await noterRid(sp2?.log);
     return J({ ok: true, solde: sp2.solde, cout: sp2.cout, ...(out as object) });
   }
+  // Avant de retirer le moindre crédit : le moteur répond-il ? Sinon on refuse tout de suite, sans rien débiter (donc rien à rembourser).
+  if (!(await disponible(kind))) return J({ ok: false, error: "service_indisponible", debite: false }, 503);
   let sp: any;
   try { sp = await rpc("ia_spend", { p_device: device, p_kind: kind }); }
   catch (e) { return J({ ok: false, error: pub(e) }, 402); }
