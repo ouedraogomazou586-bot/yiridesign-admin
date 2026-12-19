@@ -1,15 +1,12 @@
 // MOTEUR B 3/4 : appel à moteur B pour le texte (accroche, améliorer, texte de voix off)
 import { avecSecours, CHAINE_TEXTE } from "./modeles.ts";
 import { viaPasserelle } from "./commun.ts";
-import { cfActif, cfSecours, texteLibre, redacPrompt, cleanRedac } from "./moteur_a.ts";
+import { cfActif, cfSecours, essaiMoteurs, texteLibre, redacPrompt, cleanRedac } from "./moteur_a.ts";
 import { buildScriptPrompt, cleanScript, buildImprovePrompt, cleanImprove, buildTextPrompt } from "./moteur_b_2_prompts.ts";
 
 // moteur A d'abord (gratuit) pour le texte des affiches et le texte de la voix off ; moteur B en secours.
 async function texteIA(system: string, user: string, maxTokens: number, cf: boolean, modele?: string): Promise<{ t: string; f: string }> {
-  if (cf && cfActif()) {
-    try { return { t: await texteLibre(system, user, maxTokens, modele), f: "cloudflare" }; }
-    catch (e) { console.log("moteur A texte : " + String((e as Error).message || e).slice(0, 60)); if (!cfSecours()) throw e; }
-  }
+  if (cf) return await essaiMoteurs(async () => ({ t: await texteLibre(system, user, maxTokens, modele), f: "cloudflare" }), async () => ({ t: await moteurBTexte(system, user, maxTokens), f: "gemini" }), "texte");
   return { t: await moteurBTexte(system, user, maxTokens), f: "gemini" };
 }
 async function moteurBTexte(system: string, user: string, maxTokens: number): Promise<string> {
@@ -43,7 +40,7 @@ export async function text(p: any) {
     const { system, user, max } = buildScriptPrompt(p);
     let r = await texteIA(system, user, 600, true, Deno.env.get("CF_SCRIPT_MODEL") || "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
     let t = cleanScript(r.t, max);
-    if (t.length < 20 && r.f === "cloudflare" && cfSecours()) { r = { t: await moteurBTexte(system, user, 600), f: "gemini" }; t = cleanScript(r.t, max); }
+    if (t.length < 20 && r.f === "cloudflare" && cfSecours() && Deno.env.get("GEMINI_API_KEY")) { r = { t: await moteurBTexte(system, user, 600), f: "gemini" }; t = cleanScript(r.t, max); }
     if (t.length < 5) throw new Error("reponse_vide");
     return { texte: t, fournisseur: r.f };
   }

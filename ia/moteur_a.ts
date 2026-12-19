@@ -159,6 +159,25 @@ export async function texte(p: any) {
 // Actif dès que CF_ACCOUNT_ID et CF_AI_TOKEN existent. Le secret CF_REMPLACE = « non » remet tout chez moteur B.
 // Si moteur A échoue (réserve du jour épuisée, panne), moteur B répond à sa place, sauf si CF_SECOURS_GEMINI = « non » : le client payant est toujours servi.
 export const cfActif = () => !!Deno.env.get("CF_ACCOUNT_ID") && !!Deno.env.get("CF_AI_TOKEN") && String(Deno.env.get("CF_REMPLACE") || "").toLowerCase() !== "non";
+// Moteur principal choisi dans l'application administrateur (table ia_reglages) : « cloudflare » (par défaut) ou « gemini ».
+let modeMoteur = "cloudflare";
+export const fixerMode = (m: string) => { modeMoteur = m === "gemini" ? "gemini" : "cloudflare"; };
+export const modeActuel = () => modeMoteur;
+export const cfDabord = () => cfActif() && modeMoteur !== "gemini";
+// Essaie le moteur principal, puis l'autre en secours (Cloudflare en secours de Gemini : seulement si ses clés existent ; Gemini en secours de Cloudflare : sauf CF_SECOURS_GEMINI = « non »)
+export async function essaiMoteurs<T>(cloudflare: () => Promise<T>, gemini: () => Promise<T>, nom = "moteur"): Promise<T> {
+  if (cfDabord()) {
+    try { return await cloudflare(); }
+    catch (e) { console.log(nom + " (cloudflare) : " + String((e as Error).message || e).slice(0, 60)); if (!cfSecours()) throw e; }
+    return await gemini();
+  }
+  try { return await gemini(); }
+  catch (e) {
+    console.log(nom + " (gemini) : " + String((e as Error).message || e).slice(0, 60));
+    if (!cfActif()) throw e;
+    return await cloudflare();
+  }
+}
 export const cfSecours = () => String(Deno.env.get("CF_SECOURS_GEMINI") || "").toLowerCase() !== "non";
 
 export async function texteLibre(system: string, user: string, maxTokens: number, modele?: string): Promise<string> {
