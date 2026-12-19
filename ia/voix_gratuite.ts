@@ -34,6 +34,15 @@ function langue(t: string): string {
   return best;
 }
 
+// Moteur de voix gratuite choisi dans l'application administrateur (table ia_reglages, clé voix_moteur) : « deepgram » (défaut) ou « kokoro » ; relu toutes les 30 s
+let vmMode = "deepgram", vmT = 0;
+async function voixMoteur(): Promise<string> {
+  if (Date.now() - vmT < 30000) return vmMode;
+  vmT = Date.now();
+  try { vmMode = String(await rpc("ia_reglage_get", { p_cle: "voix_moteur" }) || "deepgram") === "kokoro" ? "kokoro" : "deepgram"; } catch (_) { /* garde le dernier choix */ }
+  return vmMode;
+}
+
 async function reserver(cle: string, n: number, defaut: number): Promise<boolean> {
   const nom = cle === "tts_google" ? "GOOGLE_TTS_PLAFOND_MOIS" : cle === "tts_deepgram" ? "DEEPGRAM_TTS_PLAFOND_MOIS" : "AZURE_TTS_PLAFOND_MOIS";
   const max = Math.max(0, Number(Deno.env.get(nom) || defaut));
@@ -123,7 +132,8 @@ export async function voixGratuite(texte: string, nomApp: string, ton: string, r
   }
   const lc = langue(t);
   let dgPlafond = false;
-  if (Deno.env.get("DEEPGRAM_API_KEY") && (lc === "fr-FR" || lc === "en-US")) {
+  const kokoroSeul = (await voixMoteur()) === "kokoro";   // choix de l'administrateur : Deepgram mis de côté (son crédit n'est pas utilisé)
+  if (!kokoroSeul && Deno.env.get("DEEPGRAM_API_KEY") && (lc === "fr-FR" || lc === "en-US")) {
     if (!(await reserver("tts_deepgram", t.length, 1_500_000))) dgPlafond = true;
     else try { return { audio: await deepgram(lc === "fr-FR" ? prononcerFr(t) : t, nomApp, Math.min(1.1, Math.max(0.9, facteurVitesse(ton, rythme)))), mime: "audio/wav", fournisseur: "deepgram_tts" }; }
     catch (e) { console.log("voix Deepgram : " + String((e as Error).message).slice(0, 60)); }
