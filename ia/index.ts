@@ -80,6 +80,17 @@ async function limiteJour(kg: string): Promise<number> {
   return Math.max(1, Math.min(200, env > 0 ? env : defaut[kg] || 5));
 }
 
+// Le moteur du service répond-il en ce moment ? (essai minimal gardé en mémoire ; un doute ne bloque jamais les services qui n'ont pas de sonde)
+async function disponible(kind: string): Promise<boolean> {
+  try {
+    if (kind === "voix" || /^app_/.test(kind)) return true;
+    if (/^(corr[1-4]|style[1-4]|corr_essai|cf_)/.test(kind)) return await cf.sondeCF();   // Cloudflare seul
+    const ordre = cf.cfDabord() ? [cf.sondeCF, moteurB.sondeGemini] : [moteurB.sondeGemini, cf.sondeCF];
+    for (const sonde of ordre) { if (await sonde()) return true; }
+    return false;
+  } catch (_) { return true; }
+}
+
 async function verifier(kind: string, device: string) {
   const cfg = await rpc("get_ia", {});
   if (cfg?.actif !== true) throw new Error("ia_inactive");
@@ -219,6 +230,8 @@ export const handler = async (req: Request): Promise<Response> => {
     await noterRid(sp2?.log);
     return J({ ok: true, solde: sp2.solde, cout: sp2.cout, ...(out as object) });
   }
+  // Avant de retirer le moindre crédit : le moteur répond-il ? Sinon on refuse tout de suite, sans rien débiter (donc rien à rembourser).
+  if (!(await disponible(kind))) return J({ ok: false, error: "service_indisponible", debite: false }, 503);
   let sp: any;
   try { sp = await rpc("ia_spend", { p_device: device, p_kind: kind }); }
   catch (e) { return J({ ok: false, error: pub(e) }, 402); }

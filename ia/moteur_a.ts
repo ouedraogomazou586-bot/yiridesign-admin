@@ -359,3 +359,18 @@ export async function document(p: any) {
   if (r.length < 5) throw new Error("reponse_vide");
   return { texte: r, fournisseur: "cloudflare" };
 }
+
+// ---------- Sonde de disponibilité (avant de retirer des crédits) ----------
+// Un très petit essai, gardé en mémoire 60 s (15 s après un échec), pour savoir si le moteur répond avant de facturer.
+const sondes: Record<string, { t: number; ok: boolean }> = {};
+export async function sondeAvecMemoire(nom: string, essai: () => Promise<unknown>): Promise<boolean> {
+  const m = sondes[nom];
+  if (m && Date.now() - m.t < (m.ok ? 60_000 : 15_000)) return m.ok;
+  let ok = false;
+  try { await Promise.race([essai(), new Promise((_, rej) => setTimeout(() => rej(new Error("delai")), 7000))]); ok = true; } catch (_) { ok = false; }
+  sondes[nom] = { t: Date.now(), ok };
+  return ok;
+}
+export const sondeCF = () => cfActif()
+  ? sondeAvecMemoire("cf", () => texteLibre("Réponds ok.", "ok", 3).catch((e) => { if (/reponse_vide/.test(String((e as Error).message || e))) return "ok"; throw e; }))
+  : Promise.resolve(false);
