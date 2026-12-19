@@ -311,3 +311,51 @@ export async function texteVision(system: string, user: string, imageB64: string
   if (!t) throw new Error("reponse_vide");
   return t;
 }
+
+// ---------- Outils de document gratuits : résumé, traduction, ton, titres automatiques (service cf_doc) ----------
+const DOC_LANGS: Record<string, string> = { fr: "français", en: "anglais", ar: "arabe", es: "espagnol", pt: "portugais", de: "allemand", zh: "chinois" };
+const DOC_TONS: Record<string, string> = {
+  formel: "plus formel et professionnel (vouvoiement si le texte s'adresse à quelqu'un)",
+  simple: "plus simple, avec des mots courants et des phrases courtes, facile à comprendre",
+  court: "plus court et direct, en supprimant les répétitions, sans perdre d'information importante",
+  chaleureux: "plus chaleureux et humain, sans exagérer",
+};
+const propre = (t: string) => t.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/^```[a-z]*\n?|```$/gim, "").trim();
+export async function document(p: any) {
+  const mode = String(p?.mode || "");
+  const texte = String(p?.texte || "").replace(/\r\n?/g, "\n").slice(0, 9000);
+  if (texte.trim().length < 20) throw new Error("texte_vide");
+  const lang = DOC_LANGS[String(p?.lang || "fr")] || "français";
+  const garde = "Garde tels quels les marqueurs comme [P1], [P2], les noms propres, les chiffres, les dates et les montants. N'invente aucun fait. Ne mets aucun commentaire ni introduction : réponds uniquement avec le résultat.";
+  let system = "", max = 1500;
+  if (mode === "resume") {
+    system = `Tu résumes des documents. Écris un résumé fidèle de 3 à 6 phrases courtes, dans la langue du texte (${lang} si elle n'est pas évidente). ` + garde; max = 500;
+  } else if (mode === "resume_par") {
+    system = "Tu résumes des documents. Le texte est une suite de paragraphes numérotés [n]. Pour CHAQUE paragraphe, écris une seule ligne : son numéro [n] suivi d'un résumé de 20 mots maximum, dans la langue du texte. Une ligne par paragraphe, sans en sauter. " + garde; max = 1200;
+  } else if (mode === "traduire") {
+    const cible = DOC_LANGS[String(p?.cible || "")];
+    if (!cible) throw new Error("service_non_disponible");
+    system = `Tu es traducteur professionnel. Traduis le texte en ${cible}. Garde exactement la même structure : une ligne traduite pour chaque ligne d'origine, les lignes vides restent vides, les puces restent des puces. ` + garde; max = 3500;
+  } else if (mode === "ton") {
+    const ton = DOC_TONS[String(p?.ton || "")];
+    if (!ton) throw new Error("service_non_disponible");
+    system = `Tu es rédacteur professionnel. Réécris le texte pour qu'il soit ${ton}. Même langue que le texte. Garde le sens, les faits et la même structure : une ligne réécrite pour chaque ligne d'origine, les lignes vides restent vides. ` + garde; max = 3500;
+  } else if (mode === "plan") {
+    system = "Tu structures des documents. Le texte est une suite de paragraphes numérotés [n]. Propose 3 à 12 titres de parties, courts (6 mots maximum), dans la langue du texte. " +
+      "Pour chaque titre, indique le numéro n du paragraphe AVANT lequel il doit être placé. Les numéros doivent exister dans le texte et être croissants. " +
+      'Réponds uniquement en JSON : {"t":[{"n":0,"titre":"..."}]}'; max = 600;
+  } else throw new Error("service_non_disponible");
+  const sortie = await texteVision(system, texte, undefined, max);
+  if (mode === "plan") {
+    const m = sortie.replace(/```(?:json)?/gi, "").match(/\{[\s\S]*\}/);
+    if (!m) throw new Error("reponse_illisible");
+    let o: any; try { o = JSON.parse(m[0]); } catch (_) { throw new Error("reponse_illisible"); }
+    const dispo = new Set([...texte.matchAll(/^\[(\d{1,5})\]/gm)].map((x) => Number(x[1])));
+    const t = (Array.isArray(o?.t) ? o.t : []).map((x: any) => ({ n: Number(x?.n), titre: net(x?.titre, 70) })).filter((x: any) => x.titre && dispo.has(x.n)).slice(0, 12);
+    if (!t.length) throw new Error("reponse_vide");
+    return { t, fournisseur: "cloudflare" };
+  }
+  const r = propre(sortie).slice(0, 9500);
+  if (r.length < 5) throw new Error("reponse_vide");
+  return { texte: r, fournisseur: "cloudflare" };
+}
